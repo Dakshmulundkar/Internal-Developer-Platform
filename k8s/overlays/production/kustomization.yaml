@@ -5,7 +5,7 @@ resources:
   - ../../base
 images:
   - name: ghcr.io/dakshmulundkar/idp-backend
-    newTag: 7292e77
+    newTag: fefce08
 patches:
   - path: patch-replicas.yaml
   - path: patch-configmap.yaml
