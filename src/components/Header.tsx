@@ -85,8 +85,10 @@ export const Header: React.FC = () => {
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [bellRect, setBellRect] = useState<{ top: number; right: number } | null>(null);
 
   const notificationRef = useRef<HTMLDivElement>(null);
+  const bellBtnRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
@@ -229,7 +231,7 @@ export const Header: React.FC = () => {
 
       <div className="flex items-center gap-3">
         {/* Search */}
-        <div className="relative shrink-0" ref={searchRef}>
+        <div className="relative shrink-0 w-56 h-[34px]" ref={searchRef}>
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none" />
           <input
             ref={searchInputRef}
@@ -239,7 +241,7 @@ export const Header: React.FC = () => {
             onFocus={() => setSearchOpen(true)}
             onKeyDown={onSearchKeyDown}
             placeholder="Search all pages"
-            className="pl-9 pr-3 py-2 w-56 min-w-[224px] h-[34px] bg-white/[0.05] border border-white/[0.08] rounded-xl text-[12px] text-zinc-200 placeholder-zinc-500 focus:outline-none focus:ring-0 focus:border-white/[0.08]"
+            className="absolute inset-0 w-full h-full pl-9 pr-3 bg-white/[0.05] border border-white/[0.08] rounded-xl text-[12px] text-zinc-200 placeholder-zinc-500 focus:outline-none focus:ring-0 focus:border-white/[0.08] focus-visible:outline-none focus-visible:ring-0"
           />
           {searchOpen && (
             <div className="absolute left-0 top-full mt-1 w-56 bg-dark-950 border border-white/[0.06] rounded-xl shadow-xl z-50 overflow-hidden text-xs glass">
@@ -285,16 +287,17 @@ export const Header: React.FC = () => {
         </div>
 
         {/* Notifications */}
-        <div className="relative" ref={notificationRef}>
-          <button onClick={() => setShowNotificationDropdown(!showNotificationDropdown)}
-            className={`w-8 h-8 rounded-[10px] transition-all relative flex items-center justify-center ${showNotificationDropdown ? 'bg-white/[0.1] text-white' : 'bg-white/[0.05] hover:bg-white/[0.1] text-white/40 hover:text-white'}`}>
+        <div className="relative w-8 h-8" ref={notificationRef}>
+          <button onClick={(e) => { const r = bellBtnRef.current?.getBoundingClientRect(); if (r) setBellRect({ top: r.bottom, right: r.right }); setShowNotificationDropdown(!showNotificationDropdown); }}
+            ref={bellBtnRef}
+            className={`absolute inset-0 w-full h-full rounded-[10px] transition-all flex items-center justify-center ${showNotificationDropdown ? 'bg-white/[0.1] text-white' : 'bg-white/[0.05] hover:bg-white/[0.1] text-white/40 hover:text-white'}`}>
             <Bell size={16} />
             {unreadNotifications.length > 0 && (
               <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 border border-dark-950"></span>
             )}
           </button>
           {showNotificationDropdown && (
-            <div className="absolute right-0 mt-2 w-80 bg-dark-950 border border-white/[0.06] rounded-xl shadow-xl z-50 overflow-hidden text-xs glass">
+            <div style={bellRect ? { position: "fixed" as const, top: bellRect.top + 4, right: window.innerWidth - bellRect.right, zIndex: 9999 } : {}} className="w-80 bg-dark-950 border border-white/[0.06] rounded-xl shadow-xl z-50 overflow-hidden text-xs glass">
               <div className="p-3 border-b border-white/[0.06] flex justify-between items-center bg-white/[0.02]">
                 <span className="font-bold text-zinc-200">Recent Alerts</span>
                 <button onClick={() => { setShowNotificationDropdown(false); navigateTo('notifications'); }}
@@ -334,11 +337,11 @@ export const Header: React.FC = () => {
         </button>
 
         {/* User Menu */}
-        <div className="relative" ref={userMenuRef}
+        <div className="relative w-8 h-8" ref={userMenuRef}
           onMouseEnter={() => setShowUserMenu(true)}
           onMouseLeave={() => { setShowUserMenu(false); setShowThemeMenu(false); }}>
           <button onClick={() => setShowUserMenu(!showUserMenu)}
-            className="w-8 h-8 rounded-full border border-white/[0.06] hover:border-white/20 transition-all overflow-hidden">
+            className="absolute inset-0 w-full h-full rounded-full border border-white/[0.06] hover:border-white/20 transition-all overflow-hidden">
             {user && <img src={user.avatarUrl} alt={user.name} className="w-full h-full object-cover" />}
           </button>
 

@@ -1,18 +1,34 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { 
-  Search, Plus, Github, ArrowRight, FolderGit2
+  Search, Plus, Github, ArrowRight, FolderGit2, MoreVertical, Trash2
 } from 'lucide-react';
 import type { Project, DeploymentStatus } from '../types/platform';
 
 export const Projects: React.FC = () => {
-  const { projects, navigateTo, deployments, pluginInstallations } = usePlatform();
+  const { projects, navigateTo, deployments, pluginInstallations, deleteProject, theme } = usePlatform();
   const [searchTerm, setSearchTerm] = useState('');
   const [providerFilter, setProviderFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Close menu when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpenMenuId(null);
+      }
+    };
+    if (openMenuId) {
+      document.addEventListener('mousedown', handleClickOutside);
+      return () => document.removeEventListener('mousedown', handleClickOutside);
+    }
+  }, [openMenuId]);
 
   // Helper to retrieve status badge styles
-  const getStatusBadge = (status: DeploymentStatus) => {
+  const getStatusBadge = useCallback((status: DeploymentStatus) => {
     switch (status) {
       case 'ready':
         return (
@@ -57,16 +73,44 @@ export const Projects: React.FC = () => {
           </span>
         );
     }
-  };
+  }, []);
 
   // Helper to fetch last deployment info for a project
-  const getLastDeployInfo = (projectId: string) => {
+  const getLastDeployInfo = useCallback((projectId: string) => {
     const projectDeploys = deployments.filter(d => d.projectId === projectId);
     if (projectDeploys.length === 0) return 'No deployments';
     const latest = projectDeploys[0];
     const timeStr = new Date(latest.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' });
     return `${latest.version} (${timeStr})`;
-  };
+  }, [deployments]);
+
+  // Handle card click — navigate to project details
+  const handleCardClick = useCallback((projectId: string) => {
+    navigateTo('project-details', { projectId });
+  }, [navigateTo]);
+
+  // Toggle 3-dot menu
+  const handleMenuToggle = useCallback((e: React.MouseEvent, projectId: string) => {
+    e.stopPropagation();
+    setOpenMenuId(prev => prev === projectId ? null : projectId);
+  }, []);
+
+  // Handle delete project
+  const handleDeleteProject = useCallback(async (e: React.MouseEvent, project: Project) => {
+    e.stopPropagation();
+    setOpenMenuId(null);
+
+    if (!window.confirm(`Are you sure you want to delete "${project.name}"? This action cannot be undone.`)) {
+      return;
+    }
+
+    setDeletingId(project.id);
+    try {
+      await deleteProject(project.id);
+    } finally {
+      setDeletingId(null);
+    }
+  }, [deleteProject]);
 
   // Filter projects
   const filteredProjects = projects.filter(project => {
@@ -149,7 +193,10 @@ export const Projects: React.FC = () => {
           {filteredProjects.map((project) => (
             <div 
               key={project.id}
-              className={`relative bg-white/[0.03] border rounded-xl overflow-hidden transition-all hover:-translate-y-1 ${
+              onClick={() => handleCardClick(project.id)}
+              className={`relative bg-white/[0.03] border rounded-xl overflow-hidden transition-all hover:-translate-y-1 cursor-pointer ${
+                deletingId === project.id ? 'opacity-50 pointer-events-none' : ''
+              } ${
                 project.status === 'failed' 
                   ? 'border-red-500/20 hover:border-red-500/40' 
                   : 'border-white/[0.06] hover:border-white/10'
@@ -159,13 +206,33 @@ export const Projects: React.FC = () => {
               {/* Card Header */}
               <div className="p-5 border-b border-white/[0.06]">
                 <div className="flex justify-between items-start gap-2 mb-2">
-                  <h4 
-                    onClick={() => navigateTo('project-details', { projectId: project.id })}
-                    className="font-semibold text-white hover:text-zinc-300 transition-colors text-sm cursor-pointer truncate"
-                  >
+                  <h4 className="font-semibold text-white text-sm truncate flex-1">
                     {project.name}
                   </h4>
-                  {getStatusBadge(project.status)}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {getStatusBadge(project.status)}
+                    {/* 3-dot menu */}
+                    <div className="relative" ref={openMenuId === project.id ? menuRef : null}>
+                      <button
+                        onClick={(e) => handleMenuToggle(e, project.id)}
+                        className={`p-1 rounded-md transition-colors ${theme === 'light' ? 'text-zinc-400 hover:bg-black/[0.06] hover:text-zinc-700' : 'text-zinc-500 hover:bg-white/10 hover:text-zinc-300'}`}
+                        aria-label="Project options"
+                      >
+                        <MoreVertical size={14} />
+                      </button>
+                      {openMenuId === project.id && (
+                        <div className={`absolute right-0 top-full mt-1 z-50 rounded-lg shadow-2xl py-1 min-w-[150px] animate-in fade-in slide-in-from-top-1 duration-150 ${theme === 'light' ? 'bg-white border border-black/[0.08] shadow-black/10' : 'bg-zinc-900 border border-white/[0.08] shadow-black/50'}`}>
+                          <button
+                            onClick={(e) => handleDeleteProject(e, project)}
+                            className={`w-full flex items-center gap-2 px-3 py-2 text-xs transition-colors ${theme === 'light' ? 'text-red-600 hover:bg-red-50 hover:text-red-700' : 'text-red-400 hover:bg-red-500/10 hover:text-red-300'}`}
+                          >
+                            <Trash2 size={12} />
+                            Delete Project
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
                 <p className="text-zinc-400 text-xs line-clamp-2 h-8 leading-normal mt-1.5">{project.description}</p>
               </div>
@@ -231,17 +298,17 @@ export const Projects: React.FC = () => {
 
               {/* Card Footer Actions */}
               <div className="px-5 py-3.5 bg-white/[0.01] border-t border-white/[0.06] flex items-center justify-between">
-                <button
-                  onClick={() => navigateTo('project-details', { projectId: project.id })}
-                  className="text-xs font-medium text-zinc-400 hover:text-zinc-200 transition-colors flex items-center gap-1"
-                >
+                <span className="text-xs font-medium text-zinc-400 flex items-center gap-1">
                   Manage Project
                   <ArrowRight size={12} />
-                </button>
+                </span>
 
                 {project.status === 'failed' && (
                   <button
-                    onClick={() => navigateTo('ai-assistant', { projectId: project.id })}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigateTo('ai-assistant', { projectId: project.id });
+                    }}
                     className="text-xs font-medium text-red-400 hover:text-red-300 hover:underline transition-colors flex items-center gap-1"
                   >
                     Diagnose Build

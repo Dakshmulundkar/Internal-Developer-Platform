@@ -47,3 +47,22 @@ backend/venv/
 # Brag videos / launch renders (large generated media, never commit)
 brag-output/
 brag-output-*/
+
+# Documents and reference files (not part of source code)
+*.pdf
+*.docx
+*.doc
+*.xlsx
+*.xls
+*.pptx
+*.ppt
+
+# Reference HTML files
+Zscaler-EDU200-Impact-Analysis-Report.html
+
+# Images not part of the app
+logo header.jpeg
+
+# AI/tooling memory and graph caches
+.opencode/
+graphify-out/

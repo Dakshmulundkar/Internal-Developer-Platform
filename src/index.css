@@ -142,6 +142,12 @@
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
 }
+/* Header search input: kill focus ring to prevent layout shift */
+header input:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+}
+
 
 /* ── Glass utilities ─────────────────────────────────────────────── */
 
@@ -476,27 +482,6 @@ select option:checked {
   background: rgba(255, 255, 255, 0.5) !important;
 }
 
-/* Search input - keep dark-ish to match dark theme */
-.light input[class*="bg-white/[0.05]"] {
-  background: rgba(0, 0, 0, 0.06) !important;
-  border: 1px solid rgba(0, 0, 0, 0.12) !important;
-  color: #111827 !important;
-  box-sizing: border-box !important;
-  will-change: unset !important;
-}
-.light input[class*="bg-white/[0.05]"]:focus {
-  outline: none !important;
-  box-shadow: none !important;
-}
-.light input[class*="bg-white/[0.05]"]::placeholder {
-  color: #9CA3AF !important;
-}
-
-/* Prevent layout shift - ensure consistent box model */
-.light input[class*="bg-white/[0.05]"],
-.light header input {
-  box-sizing: border-box !important;
-}
 
 /* Black backgrounds */
 .light [class*="bg-black/30"],
@@ -659,6 +644,24 @@ select option:checked {
   color: #9AA0A6 !important;
 }
 
+/* Header search input: position-locked, never shifts on focus */
+.light header input,
+.light header input:hover,
+.light header input:focus,
+.light header input:active,
+.light header input:focus-visible {
+  background: rgba(0, 0, 0, 0.06) !important;
+  border-color: rgba(0, 0, 0, 0.12) !important;
+  color: #111827 !important;
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
+  -webkit-box-shadow: none !important;
+  transform: none !important;
+}
+.light header input::placeholder {
+  color: #9CA3AF !important;
+}
 /* Sidebar nav items — dark text on white */
 .light aside button {
   color: #374151 !important;

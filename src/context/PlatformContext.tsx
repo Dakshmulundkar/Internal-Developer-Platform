@@ -86,6 +86,7 @@ interface PlatformContextProps {
   
   // Core Actions
   createProject: (projectData: Omit<Project, 'id' | 'createdAt' | 'ownerId' | 'status' | 'webhookUrl' | 'webhookSecret'>) => void;
+  deleteProject: (id: string) => Promise<void>;
   updateProject: (id: string, updates: Partial<Project>) => void;
   startRollback: (projectId: string, targetDeploymentId: string) => Promise<void>;
   addComment: (incidentId: string, content: string) => void;
@@ -366,6 +367,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const wsReconnectDelayRef = useRef<number>(1000);
   const projectsRef = useRef<Project[]>([]);
   useEffect(() => { projectsRef.current = projects; }, [projects]);
+  // Track successfully deleted project IDs so refreshData polls never restore them
+  const deletedProjectIdsRef = useRef<Set<string>>(new Set());
 
   // ── Batch localStorage writes — one effect, debounced ────────────────────
   // Replaces 9 individual effects. Prevents 9x localStorage writes on every state change.
@@ -617,8 +620,9 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       let projectMap = new Map<string, string>();
       if (remoteProjects) {
         const mapped = (remoteProjects as Record<string, unknown>[]).map(mapRemoteProject);
-        setProjects(mapped);
-        projectMap = new Map(mapped.map(p => [p.id, p.name]));
+        const filtered = mapped.filter(p => !deletedProjectIdsRef.current.has(p.id));
+        setProjects(filtered);
+        projectMap = new Map(filtered.map(p => [p.id, p.name]));
       }
 
       if (remoteDeployments) {
@@ -947,7 +951,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           connectWebSocket(oauthUser.id);
           setCurrentPage('dashboard');
           // Load API data in background — repos will appear after refreshData()
-          setTimeout(() => refreshData(), 0);
+          setTimeout(() => refreshData(), 300);
           return;
         }
 
@@ -1181,6 +1185,46 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // Backend unreachable — project creation requires the API server.
     alert('Backend unreachable. Start the API server to create projects.');
     navigateTo('projects');
+  };
+
+  const deleteProject = async (id: string) => {
+    if (!user) return;
+    const project = projects.find(p => p.id === id);
+    // Optimistic removal
+    setProjects(prev => prev.filter(p => p.id !== id));
+    // Also clean up related data
+    setDeployments(prev => prev.filter(d => d.projectId !== id));
+    setIncidents(prev => prev.filter(i => i.projectId !== id));
+    setNotifications(prev => prev.filter(n => n.projectId !== id));
+    setMonitoringAlerts(prev => prev.filter(a => a.projectId !== id));
+
+    if (isApiAvailable()) {
+      try {
+        await api.projects.delete(id);
+        // Mark as deleted so polling never restores it
+        deletedProjectIdsRef.current.add(id);
+      } catch (err) {
+        console.error('[deleteProject] API failed:', err);
+        // Revert on failure
+        refreshData();
+        return;
+      }
+    } else {
+      // Demo mode: mark so state stays consistent
+      deletedProjectIdsRef.current.add(id);
+    }
+
+    const newAudit: AuditLog = {
+      id: 'a_' + Math.random().toString(36).substr(2, 9),
+      userId: user.id,
+      userName: user.name,
+      action: 'PROJECT_DELETE',
+      projectId: id,
+      projectName: project?.name || id,
+      details: "Deleted project " + (project ? project.name : id) + ".",
+      createdAt: new Date().toISOString()
+    };
+    setAuditLogs(prev => [newAudit, ...prev]);
   };
 
   const startRollback = async (projectId: string, targetDeploymentId: string) => {
@@ -2105,6 +2149,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       logoutUser,
       updateUserConnections,
       createProject,
+      deleteProject,
       updateProject,
       startRollback,
       addComment,

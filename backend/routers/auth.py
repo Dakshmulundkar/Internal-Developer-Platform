@@ -10,12 +10,13 @@ Endpoints:
     GET  /auth/me                — return the authenticated user's profile
 """
 
+import asyncio
 import hashlib
 import logging
 import urllib.parse
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 
 from config import settings
@@ -212,6 +213,7 @@ async def github_oauth_redirect(_: None = Depends(_GITHUB_OAUTH_LIMIT)) -> Redir
 
 @router.get("/github/callback")
 async def github_oauth_callback(
+    background_tasks: BackgroundTasks,
     code: str = Query(...),
     _: None = Depends(_GITHUB_OAUTH_LIMIT),
 ) -> RedirectResponse:
@@ -249,27 +251,28 @@ async def github_oauth_callback(
                 url=f"{settings.APP_FRONTEND_URL}/?github_error={urllib.parse.quote(error)}"
             )
 
-        # Step 2: Fetch user profile
+        # Steps 2+3: Fetch profile AND emails in parallel (saves ~300ms)
         gh_headers = {
             "Authorization": f"Bearer {gh_access_token}",
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         }
-        user_resp = await client.get("https://api.github.com/user", headers=gh_headers)
-        gh_user = user_resp.json() if user_resp.status_code == 200 else {}
-
-        # Step 3: Get primary verified email
+        user_resp, emails_resp = await asyncio.gather(
+            client.get("https://api.github.com/user", headers=gh_headers),
+            client.get("https://api.github.com/user/emails", headers=gh_headers),
+            return_exceptions=True,
+        )
+        gh_user = (
+            user_resp.json()
+            if not isinstance(user_resp, Exception) and user_resp.status_code == 200
+            else {}
+        )
         email: str = gh_user.get("email") or ""
-        if not email:
-            try:
-                emails_resp = await client.get("https://api.github.com/user/emails", headers=gh_headers)
-                if emails_resp.status_code == 200:
-                    for e in emails_resp.json():
-                        if e.get("primary") and e.get("verified"):
-                            email = e["email"]
-                            break
-            except Exception:
-                pass
+        if not email and not isinstance(emails_resp, Exception) and emails_resp.status_code == 200:
+            for e in emails_resp.json():
+                if e.get("primary") and e.get("verified"):
+                    email = e["email"]
+                    break
 
     github_username: str = gh_user.get("login", "")
     display_name: str = gh_user.get("name") or github_username or (email.split("@")[0] if email else "Developer")
@@ -323,13 +326,13 @@ async def github_oauth_callback(
             url=f"{settings.APP_FRONTEND_URL}/?github_error=GitHub+sign-in+failed"
         )
 
-    # Auto-install GitHub plugin in Supabase (best-effort)
-    if user_id:
+    # Auto-install GitHub plugin — backgrounded so it never blocks the redirect
+    def _upsert_github_plugin(uid, token, username, av_url):
         try:
             existing_plugin = (
                 supabase.table("plugin_installations")
                 .select("id")
-                .eq("installed_by", user_id)
+                .eq("installed_by", uid)
                 .eq("plugin_id", "plugin-github")
                 .execute()
             )
@@ -338,11 +341,11 @@ async def github_oauth_callback(
                 "plugin_name": "GitHub",
                 "category": "source_control",
                 "status": "connected",
-                "api_key_encrypted": gh_access_token,
-                "project_selector": github_username,
-                "config_data": {"username": github_username, "avatar_url": avatar_url},
+                "api_key_encrypted": token,
+                "project_selector": username,
+                "config_data": {"username": username, "avatar_url": av_url},
                 "last_sync_at": "now()",
-                "installed_by": user_id,
+                "installed_by": uid,
                 "enabled_for_projects": [],
             }
             if existing_plugin.data:
@@ -351,6 +354,9 @@ async def github_oauth_callback(
                 supabase.table("plugin_installations").insert(plugin_data).execute()
         except Exception as exc:
             logger.warning("GitHub plugin install failed (non-fatal): %s", exc)
+
+    if user_id:
+        background_tasks.add_task(_upsert_github_plugin, user_id, gh_access_token, github_username, avatar_url)
 
     # Redirect frontend with JWT + user info in query params
     params = urllib.parse.urlencode({
@@ -379,48 +385,35 @@ async def github_login(body: GithubLoginRequest, _: None = Depends(_GITHUB_LIMIT
 
     Requires SUPABASE_SERVICE_KEY in backend/.env (admin privileges needed).
     """
-    # Step 1: Validate PAT and get GitHub user profile
+    # Steps 1+2: Fetch /user and /user/emails in parallel (saves ~300ms)
+    gh_headers = {
+        "Authorization": f"Bearer {body.token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
     async with httpx.AsyncClient(timeout=10.0) as client:
-        try:
-            gh_resp = await client.get(
-                "https://api.github.com/user",
-                headers={
-                    "Authorization": f"Bearer {body.token}",
-                    "Accept": "application/vnd.github+json",
-                    "X-GitHub-Api-Version": "2022-11-28",
-                },
-            )
-            gh_resp.raise_for_status()
-            gh_user = gh_resp.json()
-        except httpx.HTTPStatusError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid GitHub token — could not verify with GitHub API.",
-            ) from exc
+        user_resp, emails_resp = await asyncio.gather(
+            client.get("https://api.github.com/user", headers=gh_headers),
+            client.get("https://api.github.com/user/emails", headers=gh_headers),
+            return_exceptions=True,
+        )
 
-        # Step 2: Get primary verified email
-        email: str = gh_user.get("email") or ""
-        if not email:
-            try:
-                email_resp = await client.get(
-                    "https://api.github.com/user/emails",
-                    headers={
-                        "Authorization": f"Bearer {body.token}",
-                        "Accept": "application/vnd.github+json",
-                        "X-GitHub-Api-Version": "2022-11-28",
-                    },
-                )
-                email_resp.raise_for_status()
-                emails = email_resp.json()
-                # Pick primary verified email
-                for e in emails:
-                    if e.get("primary") and e.get("verified"):
-                        email = e["email"]
-                        break
-                if not email and emails:
-                    email = emails[0]["email"]
-            except Exception:
-                pass
+    if isinstance(user_resp, Exception) or user_resp.status_code != 200:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid GitHub token — could not verify with GitHub API.",
+        )
+    gh_user = user_resp.json()
+
+    email: str = gh_user.get("email") or ""
+    if not email and not isinstance(emails_resp, Exception) and emails_resp.status_code == 200:
+        emails_data = emails_resp.json()
+        for e in emails_data:
+            if e.get("primary") and e.get("verified"):
+                email = e["email"]
+                break
+        if not email and emails_data:
+            email = emails_data[0]["email"]
 
     if not email:
         # Fallback: construct email from GitHub username — still creates a valid Supabase account
