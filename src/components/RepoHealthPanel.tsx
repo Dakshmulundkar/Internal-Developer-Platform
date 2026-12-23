@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle, ExternalLink, FileCode2, GitPullRequest, Info,
-  Loader2, ShieldCheck, Sparkles, Ticket, Wrench, XCircle,
+  Loader2, ShieldCheck, Bot, Ticket, Wrench, XCircle,
 } from 'lucide-react';
 import { usePlatform } from '../context/PlatformContext';
 import {
@@ -99,7 +99,7 @@ export const RepoHealthPanel: React.FC<{ projectId: string }> = ({ projectId }) 
 
   if (!isApiAvailable()) {
     return (
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
+      <div className="portal-panel p-5">
         <div className="flex items-center gap-2 mb-2">
           <ShieldCheck size={15} className="text-cyan-400" />
           <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">Repo Health</h4>
@@ -136,7 +136,7 @@ export const RepoHealthPanel: React.FC<{ projectId: string }> = ({ projectId }) 
     if (!scan?.apply_enabled) return;
     const steps = [...BASE_APPLY_STEPS];
     if (useAi && scan.ai_available && aiFiles.length > 0) {
-      steps.push(`AI-fixing ${aiFiles.length} small file(s) with OpenAI…`);
+      steps.push(`AI-fixing ${aiFiles.length} small file(s) with AI…`);
     }
     if (triageFiles.length > 0) {
       steps.push(`Creating ${triageFiles.length} triage ticket(s)…`);
@@ -173,7 +173,7 @@ export const RepoHealthPanel: React.FC<{ projectId: string }> = ({ projectId }) 
   };
 
   return (
-    <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-4">
+    <div className="portal-panel p-5 space-y-4">
       <div className="flex justify-between items-center">
         <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider flex items-center gap-2">
           <ShieldCheck size={15} className="text-cyan-400" /> Repo Health
@@ -242,17 +242,18 @@ export const RepoHealthPanel: React.FC<{ projectId: string }> = ({ projectId }) 
                 <input type="checkbox" checked={useAi} onChange={e => setUseAi(e.target.checked)}
                   className="w-4 h-4 mt-0.5 bg-black/30 border-white/[0.06] rounded" />
                 <span className="text-[11px] text-zinc-300 flex items-center gap-1.5 flex-wrap">
-                  <Sparkles size={12} className="text-violet-300" />
-                  Also fix {aiFiles.length} small file{aiFiles.length === 1 ? '' : 's'} with OpenAI
+                  <Bot size={14} className="text-violet-400" />
+                  Also fix {aiFiles.length} small file{aiFiles.length === 1 ? '' : 's'} with AI
                   <span className="text-zinc-500">(only those files leave this server; each fix is re-linted before use)</span>
                 </span>
               </label>
             ) : (
               <p className="text-[11px] text-zinc-500 p-3 bg-white/[0.02] rounded-lg border border-white/[0.06]">
-                {aiFiles.length} small file{aiFiles.length === 1 ? ' is' : 's are'} AI-eligible, but no OpenAI key is
-                configured — set <span className="font-mono text-zinc-300">OPENAI_API_KEY</span> in{' '}
-                <span className="font-mono text-zinc-300">backend/.env</span> and restart the backend to enable AI fixes.
-                Mechanical fixes below still work.
+                {aiFiles.length} small file{aiFiles.length === 1 ? ' is' : 's are'} AI-eligible, but no AI provider is
+                configured - connect ChatGPT in <span className="font-mono text-zinc-300">Settings -&gt; AI</span> (local mode)
+                or set <span className="font-mono text-zinc-300">OPENAI_API_KEY</span> in{' '}
+                <span className="font-mono text-zinc-300">backend/.env</span>, then restart the backend. Mechanical
+                fixes below still work.
               </p>
             )
           )}
@@ -308,7 +309,7 @@ export const RepoHealthPanel: React.FC<{ projectId: string }> = ({ projectId }) 
           <p className="text-[11px] text-zinc-500">Files changed: {(applyResult.files || []).join(', ') || '—'}</p>
           {(applyResult.aiFixed || []).length > 0 && (
             <p className="text-[11px] text-violet-300 flex items-center gap-1.5">
-              <Sparkles size={12} /> AI-assisted: {(applyResult.aiFixed || []).join(', ')} — please review these carefully
+              <Bot size={14} /> AI-assisted: {(applyResult.aiFixed || []).join(', ')} — please review these carefully
             </p>
           )}
         </div>

@@ -6,7 +6,9 @@
  * JWT is stored exclusively in localStorage under key 'idp_jwt'.
  */
 
-export const API_BASE = import.meta.env.VITE_API_URL || '';
+import { apiUrl } from './endpoints';
+import { invalidateReads, panelPaths, sharedRead } from './readCache';
+export { API_BASE } from './endpoints';
 
 // isApiAvailable: true when VITE_USE_API=true (proxy mode) OR VITE_API_URL is set (direct mode)
 export const isApiAvailable = (): boolean =>
@@ -24,7 +26,7 @@ async function doRefresh(): Promise<boolean> {
   const refreshToken = localStorage.getItem(REFRESH_KEY);
   if (!refreshToken) return false;
   try {
-    const res = await fetch(`${API_BASE}/auth/refresh`, {
+    const res = await fetch(apiUrl('/auth/refresh'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: refreshToken }),
@@ -84,14 +86,31 @@ export async function ensureValidSession(): Promise<void> {
 // Core fetch helper
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function apiFetch<T = unknown>(path: string, options: RequestInit = {}, retried = false): Promise<T> {
+async function apiFetch<T = unknown>(path: string, options: RequestInit = {}, fresh = false): Promise<T> {
+  if ((options.method ?? 'GET') !== 'GET') {
+    invalidateReads();
+    try {
+      return await send<T>(path, options);
+    } finally {
+      invalidateReads();
+    }
+  }
+  // Share only equivalent requests. Shared-link GETs count each view and can
+  // include private query parameters. OAuth and AI requests have side effects.
+  if (Object.keys(options).length || /^\/(share|ai|auth\/chatgpt|plugins\/oauth)(\/|\?|$)/.test(path)) {
+    return send<T>(path, options);
+  }
+  return sharedRead(path, () => send<T>(path, options), fresh);
+}
+
+async function send<T>(path: string, options: RequestInit = {}, retried = false): Promise<T> {
   const token = localStorage.getItem('idp_jwt');
 
   // For FormData bodies, don't set Content-Type — browser sets the multipart boundary.
   const isFormData = options.body instanceof FormData;
 
   const headers: Record<string, string> = {
-    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+    ...(isFormData || options.body == null ? {} : { 'Content-Type': 'application/json' }),
     ...(options.headers as Record<string, string> | undefined),
   };
 
@@ -99,7 +118,7 @@ async function apiFetch<T = unknown>(path: string, options: RequestInit = {}, re
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetch(apiUrl(path), {
     ...options,
     headers,
   });
@@ -110,7 +129,7 @@ async function apiFetch<T = unknown>(path: string, options: RequestInit = {}, re
     if (refreshed) {
       const newToken = localStorage.getItem('idp_jwt');
       if (newToken) headers['Authorization'] = `Bearer ${newToken}`;
-      return apiFetch(path, { ...options, headers }, true);
+      return send<T>(path, { ...options, headers }, true);
     }
   }
 
@@ -313,8 +332,8 @@ const ai = {
 };
 
 const monitoring = {
-  getAlerts: () =>
-    apiFetch<unknown[]>('/monitoring/alerts'),
+  getAlerts: (fresh = false) =>
+    apiFetch<unknown[]>('/monitoring/alerts', {}, fresh),
 
   sync: () =>
     apiFetch<{ status: string }>('/monitoring/sync', { method: 'POST' }),
@@ -732,13 +751,78 @@ const autofixApi = {
     ),
 };
 
+export interface ChatGPTStatus {
+  connected: boolean;
+  email?: string;
+  expires_at?: string;
+  model?: string;
+}
+
+export interface ChatGPTModel {
+  slug: string;
+  display_name: string;
+}
+
+const chatgpt = {
+  availability: () =>
+    apiFetch<{ available: boolean }>('/auth/chatgpt/availability'),
+
+  status: () => apiFetch<ChatGPTStatus>('/auth/chatgpt/status'),
+
+  start: () =>
+    apiFetch<{ authorize_url: string }>('/auth/chatgpt/start', { method: 'POST' }),
+
+  models: () =>
+    apiFetch<{ models: ChatGPTModel[]; selected: string }>('/auth/chatgpt/models'),
+
+  setModel: (model: string) =>
+    apiFetch<{ model: string }>('/auth/chatgpt/model', {
+      method: 'PUT',
+      body: JSON.stringify({ model }),
+    }),
+
+  disconnect: () =>
+    apiFetch<{ disconnected: boolean }>('/auth/chatgpt', { method: 'DELETE' }),
+};
+
+type Panel = keyof typeof panelPaths;
+type DashboardData = {
+  [K in Panel]: (K extends 'security' ? Awaited<ReturnType<typeof security.list>> : unknown[]) | null
+};
+
+// Register each panel in the shared request map synchronously, so individual
+// list consumers can join a dashboard already in flight (and vice versa).
+async function loadDashboard(fresh = false): Promise<DashboardData> {
+  let batch: Promise<DashboardData | undefined> | undefined;
+  const entries = await Promise.all((Object.keys(panelPaths) as Panel[]).map(async key => {
+    const path = panelPaths[key];
+    const value = await sharedRead(path, async () => {
+      batch ??= send<DashboardData>('/api/dashboard').catch(error => {
+        if ([401, 403, 429].includes(error.status)) throw error;
+        // Older servers and deployments in transition still have the list routes.
+        return undefined;
+      });
+      const data = await batch;
+      if (data && Object.hasOwn(data, key)) {
+        if (data[key] == null) throw new Error('Dashboard panel failed: ' + key);
+        return data[key];
+      }
+      return send<DashboardData[Panel]>(path);
+    }, fresh).catch(() => null);
+    return [key, value] as const;
+  }));
+  return Object.fromEntries(entries) as DashboardData;
+}
+
 export const api = {
+  dashboard: { load: loadDashboard },
   auth,
   projects,
   incidents,
   deployments,
   rollback,
   ai,
+  chatgpt,
   monitoring,
   notifications,
   audit,

@@ -1,7 +1,10 @@
+import { PluginIcon } from '../components/PluginIcon';
+import { BsMicrosoft } from 'react-icons/bs';
+import { SiSlack } from 'react-icons/si';
 import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { pluginDefinitions } from '../data/seedData';
-import { api } from '../services/api';
+import { isApiAvailable, api } from '../services/api';
 import {
   ArrowLeft, Save, RefreshCw, Trash2, AlertCircle, CheckCircle,
   Eye, EyeOff, Link, Shield, Clock, Activity, Info, Send
@@ -35,6 +38,7 @@ export const PluginConfig: React.FC = () => {
   const [notifyState, setNotifyState] = useState<'idle' | 'sending' | 'success' | 'error'>('idle');
   const [notifyMsg, setNotifyMsg] = useState('');
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   useEffect(() => {
@@ -53,10 +57,10 @@ export const PluginConfig: React.FC = () => {
 
   if (!installation || !definition) {
     return (
-      <div className="text-center p-8 bg-white/[0.03] border border-white/[0.06] rounded-xl">
+      <div className="text-center p-8 portal-panel">
         <h3 className="text-sm font-semibold text-white mb-2">No plugin selected</h3>
         <button onClick={() => navigateTo('settings')}
-          className="bg-white text-black hover:bg-zinc-200 font-medium py-1.5 px-3 rounded text-xs">
+          className="portal-primary font-medium py-1.5 px-3 rounded text-xs">
           Back to Settings
         </button>
       </div>
@@ -76,22 +80,28 @@ export const PluginConfig: React.FC = () => {
       });
       setTestState(result.success ? 'success' : 'error');
     } catch {
-      // Fallback: if backend is not yet available, use a basic check
-      setTestState(apiKey || installation.apiKeyHint ? 'success' : 'error');
+      // Only the local demo mode may simulate a connection check.
+      setTestState(!isApiAvailable() && (apiKey || installation.apiKeyHint) ? 'success' : 'error');
     }
   };
 
   const handleSave = async () => {
-    await updatePluginConfig(installation.id, {
-      baseUrl: baseUrl || undefined,
-      projectSelector: projectSelector || undefined,
-      enabledForProjects: selectedProjects,
-      ...(Object.keys(extraFields).length > 0 ? { configData: extraFields } : {}),
-      ...(apiKey ? {
-        apiKey,
-        apiKeyHint: `${apiKey.slice(0, 4)}_••••••••••••••••••••${apiKey.slice(-4)}`,
-      } : {}),
-    });
+    setSaveError(null);
+    try {
+      await updatePluginConfig(installation.id, {
+        baseUrl: baseUrl || undefined,
+        projectSelector: projectSelector || undefined,
+        enabledForProjects: selectedProjects,
+        ...(Object.keys(extraFields).length > 0 ? { configData: extraFields } : {}),
+        ...(apiKey ? {
+          apiKey,
+          apiKeyHint: `${apiKey.slice(0, 4)}_••••••••••••••••••••${apiKey.slice(-4)}`,
+        } : {}),
+      });
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Failed to save configuration.');
+      return;
+    }
     setSaveSuccess(true);
     setApiKey('');
     const t = setTimeout(() => setSaveSuccess(false), 3000);
@@ -123,10 +133,10 @@ export const PluginConfig: React.FC = () => {
       </button>
 
       {/* Header card */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 flex items-start justify-between gap-4">
+      <div className="portal-panel p-5 flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-start gap-4">
-          <div className="w-12 h-12 rounded-xl border border-white/[0.06] bg-white/[0.03] flex items-center justify-center text-sm font-black font-mono text-zinc-200">
-            {definition.iconLabel}
+          <div className="portal-icon">
+            <PluginIcon id={definition.id} label={definition.iconLabel} size={24} />
           </div>
           <div>
             <h2 className="text-base font-semibold text-white">{definition.name}</h2>
@@ -154,7 +164,14 @@ export const PluginConfig: React.FC = () => {
       {saveSuccess && (
         <div className="bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs rounded-lg p-3 flex items-center gap-2">
           <CheckCircle size={14} />
-          Configuration saved. Connection verified successfully.
+          Configuration saved.
+        </div>
+      )}
+
+      {saveError && (
+        <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-lg p-3 flex items-center gap-2">
+          <AlertCircle size={14} />
+          {saveError}
         </div>
       )}
 
@@ -166,7 +183,7 @@ export const PluginConfig: React.FC = () => {
       )}
 
       {/* Auth / credentials */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-4">
+      <div className="portal-panel p-5 space-y-4">
         <h3 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider border-b border-white/[0.06] pb-2 flex items-center gap-2">
           <Shield size={14} className="text-zinc-500" />
           Authentication Credentials
@@ -265,8 +282,10 @@ export const PluginConfig: React.FC = () => {
                   }
                 }}
                 disabled={oauthBusy}
-                className="flex items-center gap-1.5 text-xs font-medium text-zinc-200 bg-white/[0.05] hover:bg-white/[0.08] border border-white/[0.08] px-3 py-1.5 rounded-lg transition-all disabled:opacity-50">
-                <Link size={12} />
+                className="portal-secondary">
+                {installation.pluginId === 'plugin-slack'
+                  ? <SiSlack size={16} aria-hidden="true" />
+                  : <BsMicrosoft size={16} aria-hidden="true" />}
                 {oauthBusy ? 'Opening…' : installation.pluginId === 'plugin-slack' ? 'Connect with Slack' : 'Connect with Microsoft'}
               </button>
             )}
@@ -323,7 +342,7 @@ export const PluginConfig: React.FC = () => {
       </div>
 
       {/* Webhook info */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-3">
+      <div className="portal-panel p-5 space-y-3">
         <h3 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider border-b border-white/[0.06] pb-2 flex items-center gap-2">
           <Activity size={14} className="text-zinc-500" />
           Webhook Configuration
@@ -357,7 +376,7 @@ export const PluginConfig: React.FC = () => {
       </div>
 
       {/* Enabled projects */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-3">
+      <div className="portal-panel p-5 space-y-3">
         <h3 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider border-b border-white/[0.06] pb-2">
           Enabled for Projects
         </h3>
@@ -378,7 +397,7 @@ export const PluginConfig: React.FC = () => {
 
       {/* Recent events */}
       {installation.recentEvents && installation.recentEvents.length > 0 && (
-        <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-3">
+        <div className="portal-panel p-5 space-y-3">
           <h3 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider border-b border-white/[0.06] pb-2">
             Recent Plugin Events
           </h3>
@@ -402,7 +421,7 @@ export const PluginConfig: React.FC = () => {
       )}
 
       {/* Required permissions */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-3">
+      <div className="portal-panel p-5 space-y-3">
         <h3 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider border-b border-white/[0.06] pb-2 flex items-center gap-2">
           <Shield size={14} className="text-zinc-500" />
           Required Permissions
@@ -427,7 +446,7 @@ export const PluginConfig: React.FC = () => {
         )}
         {isAdmin && (
           <button onClick={handleSave}
-            className="bg-white text-black hover:bg-zinc-200 font-medium py-2 px-6 rounded-lg text-xs transition-all flex items-center gap-1.5">
+            className="portal-primary font-medium py-2 px-6 rounded-lg text-xs transition-all flex items-center gap-1.5">
             <Save size={14} />
             Save Configuration
           </button>
@@ -447,7 +466,7 @@ export const PluginConfig: React.FC = () => {
             </p>
             <div className="flex justify-end gap-3 pt-2 border-t border-white/[0.06]">
               <button onClick={() => setConfirmRemove(false)}
-                className="px-3 py-1.5 rounded bg-dark-800 hover:bg-dark-700 border border-white/[0.06] text-zinc-300 text-xs font-medium">Cancel</button>
+                className="px-3 py-1.5 rounded portal-secondary text-zinc-300 text-xs font-medium">Cancel</button>
               <button onClick={() => { uninstallPlugin(installation.id); navigateTo('integrations'); }}
                 className="px-3 py-1.5 rounded bg-red-500/10 text-red-400 border border-red-500/20 hover:bg-red-500/20 text-xs font-medium">Remove Plugin</button>
             </div>

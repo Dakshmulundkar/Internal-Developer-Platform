@@ -63,9 +63,9 @@ export const Notifications: React.FC = () => {
   };
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
+    <div className="max-w-5xl mx-auto space-y-6">
       {/* Header */}
-      <div className="flex justify-between items-center bg-white/[0.03] border border-white/[0.06] rounded-xl p-4">
+      <div className="portal-heading">
         <div>
           <h3 className="text-sm font-semibold text-white tracking-tight">Notifications</h3>
           <p className="text-[11px] text-zinc-400 mt-0.5">
@@ -76,7 +76,7 @@ export const Notifications: React.FC = () => {
         {notifications.filter(n => !n.read).length > 0 && (
           <button
             onClick={markAllNotificationsRead}
-            className="flex items-center gap-1.5 bg-dark-800 hover:bg-dark-700 border border-white/[0.06] text-zinc-300 font-medium py-1.5 px-3 rounded text-xs transition-all"
+            className="flex items-center gap-1.5 portal-secondary text-zinc-300 font-medium py-1.5 px-3 rounded text-xs transition-all"
           >
             <MailOpen size={14} />
             Mark all read
@@ -85,9 +85,9 @@ export const Notifications: React.FC = () => {
       </div>
 
       {/* Feed */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl overflow-hidden divide-y divide-white/[0.06]">
+      <div className="portal-panel overflow-hidden divide-y divide-white/[0.06]">
         {notifications.length === 0 ? (
-          <div className="p-12 text-center text-zinc-600 font-mono text-xs">
+          <div className="portal-empty">
             <Bell size={24} className="mx-auto mb-2 text-zinc-700" />
             No notifications.
           </div>

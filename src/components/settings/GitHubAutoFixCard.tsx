@@ -133,7 +133,7 @@ export const GitHubAutoFixCard: React.FC = () => {
               className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md py-2.5 px-3 text-xs font-mono" />
           </div>
           <button onClick={connect} disabled={busy}
-            className="bg-white text-black hover:bg-zinc-200 font-medium py-2 px-5 rounded-lg text-xs transition-all disabled:opacity-50 flex items-center gap-2">
+            className="portal-primary">
             {busy && <Loader2 size={13} className="animate-spin" />} Connect
           </button>
         </div>

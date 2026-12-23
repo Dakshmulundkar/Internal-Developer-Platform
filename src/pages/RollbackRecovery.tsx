@@ -26,6 +26,7 @@ export const RollbackRecovery: React.FC = () => {
   const [apiRollbackId, setApiRollbackId] = useState<string | null>(null);
   const [apiRollbackStatus, setApiRollbackStatus] = useState<string>('idle');
   const [apiAuditLogs, setApiAuditLogs] = useState<string[]>([]);
+  const [rollbackError, setRollbackError] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const currentProject = projects.find(p => p.id === selectedProjId);
@@ -49,6 +50,7 @@ export const RollbackRecovery: React.FC = () => {
 
   const handleInitiateRollback = async () => {
     if (!selectedProjId || !targetDeployId) return;
+    setRollbackError(null);
 
     if (isApiAvailable()) {
       try {
@@ -72,10 +74,13 @@ export const RollbackRecovery: React.FC = () => {
             if (op.status === 'success' || op.status === 'failed') {
               if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
             }
-          } catch { /* ignore */ }
+          } catch { /* transient poll failure; next tick retries */ }
         }, 3000);
         return;
-      } catch { /* fall through to local simulation */ }
+      } catch (err) {
+        setRollbackError(err instanceof Error ? err.message : 'Rollback failed on the server. Please try again.');
+        return;
+      }
     }
 
     startRollback(selectedProjId, targetDeployId);
@@ -99,7 +104,7 @@ export const RollbackRecovery: React.FC = () => {
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Rollback Trigger panel */}
-        <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 lg:col-span-2 space-y-4">
+        <div className="portal-panel p-5 lg:col-span-2 space-y-4">
           <h3 className="text-sm font-semibold text-white mb-2">Initiate Recovery Rollback</h3>
 
           {/* Warning banner */}
@@ -157,6 +162,13 @@ export const RollbackRecovery: React.FC = () => {
             )}
 
             {/* Action Trigger button */}
+            {rollbackError && (
+              <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-lg p-3 flex items-center gap-2">
+                <AlertTriangle size={14} />
+                {rollbackError}
+              </div>
+            )}
+
             {targetDeployId && (
               <div className="pt-2">
                 {userProjectRole === 'viewer' ? (
@@ -172,7 +184,7 @@ export const RollbackRecovery: React.FC = () => {
                   <button
                     onClick={handleInitiateRollback}
                     disabled={!!activeRollback}
-                    className="bg-white text-black hover:bg-zinc-200 disabled:opacity-50 font-medium py-2.5 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5 font-mono"
+                    className="portal-primary disabled:opacity-50 font-medium py-2.5 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5 font-mono"
                   >
                     <RefreshCw size={14} />
                     Initiate API Rollback Route
@@ -184,7 +196,7 @@ export const RollbackRecovery: React.FC = () => {
         </div>
 
         {/* Live progress and audit logger */}
-        <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-4">
+        <div className="portal-panel p-5 space-y-4">
           <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">Active Recovery Monitor</h4>
           
           {(apiRollbackId || activeRollback) ? (
@@ -221,7 +233,7 @@ export const RollbackRecovery: React.FC = () => {
       </div>
 
       {/* Rollback audits timeline */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
+      <div className="portal-panel p-5">
         <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider mb-4">Rollback Recovery Audit Logs</h4>
         
         <div className="space-y-3">
@@ -262,7 +274,7 @@ export const RollbackRecovery: React.FC = () => {
         const latestRollback = projectRollbacks[0] || activeRollback;
         if (!latestRollback) return null;
         return (
-          <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-4">
+          <div className="portal-panel p-5 space-y-4">
             <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider flex items-center gap-2">
               <MessageSquare size={14} className="text-zinc-500" />
               Collaboration on Rollback

@@ -34,7 +34,9 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({ entityType, entityId, 
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
 
-  const publicUrl = (link: ShareLink) => link.url || `${BASE_ORIGIN}/share/${entityType}/${entityId}?token=${link.token}`;
+  // Static hosts serve the root for hash links. The token also stays out of CDN logs.
+  const publicUrl = (link: ShareLink) =>
+    `${BASE_ORIGIN}/#/share/${entityType}/${entityId}?token=${encodeURIComponent(link.token)}`;
 
   const load = async () => {
     if (!isApiAvailable()) return;

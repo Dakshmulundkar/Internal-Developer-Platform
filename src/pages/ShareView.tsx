@@ -5,10 +5,13 @@ import { AlertTriangle, ArrowLeft, Lock } from 'lucide-react';
 /* ── helpers ───────────────────────────────────────────────────────────────── */
 
 function parseLocation() {
-  const m = window.location.pathname.match(/^\/share\/([\w-]+)\/([\w-]+)$/);
+  const location = window.location.hash.startsWith('#/share/')
+    ? new URL(window.location.hash.slice(1), window.location.origin)
+    : window.location;
+  const m = location.pathname.match(/^\/share\/([\w-]+)\/([\w-]+)$/);
   const entityType = m?.[1];
   const entityId    = m?.[2];
-  const token       = new URLSearchParams(window.location.search).get('token');
+  const token       = new URLSearchParams(location.search).get('token');
   return { entityType, entityId, token };
 }
 
@@ -54,7 +57,6 @@ function IncidentView({ entity: e }: { entity: Record<string, unknown> }) {
   return (
     <>
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-sm font-semibold text-white/90">{str(e, 'title') || str(e, 'id')}</span>
         {severity && (
           <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${severityColor(severity)}`}>
             {severity.toUpperCase()}
@@ -69,7 +71,7 @@ function IncidentView({ entity: e }: { entity: Record<string, unknown> }) {
       {str(e, 'description') && (
         <p className="mt-4 text-sm text-white/60 leading-relaxed whitespace-pre-wrap">{str(e, 'description')}</p>
       )}
-      <div className="mt-6 grid grid-cols-2 gap-4">
+      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Field label="Source">{str(e, 'source')}</Field>
         <Field label="Assignee">{str(e, 'assignee')}</Field>
         <Field label="Created">{createdAt ? new Date(createdAt).toLocaleString() : '—'}</Field>
@@ -90,7 +92,6 @@ function DeploymentView({ entity: e }: { entity: Record<string, unknown> }) {
   return (
     <>
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-sm font-semibold text-white/90">{str(e, 'name') || str(e, 'id')}</span>
         {status && (
           <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${statusBadge(status)}`}>
             {status}
@@ -105,7 +106,7 @@ function DeploymentView({ entity: e }: { entity: Record<string, unknown> }) {
       {str(e, 'description') && (
         <p className="mt-4 text-sm text-white/60 leading-relaxed whitespace-pre-wrap">{str(e, 'description')}</p>
       )}
-      <div className="mt-6 grid grid-cols-2 gap-4">
+      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Field label="Environment">{str(e, 'environment')}</Field>
         <Field label="Pipeline ID">{str(e, 'pipeline_id')}</Field>
         <Field label="Created">{createdAt ? new Date(createdAt).toLocaleString() : '—'}</Field>
@@ -125,7 +126,6 @@ function ProjectView({ entity: e }: { entity: Record<string, unknown> }) {
   return (
     <>
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-sm font-semibold text-white/90">{str(e, 'name')}</span>
         {status && (
           <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${statusBadge(status)}`}>
             {status}
@@ -135,7 +135,7 @@ function ProjectView({ entity: e }: { entity: Record<string, unknown> }) {
       {str(e, 'description') && (
         <p className="mt-4 text-sm text-white/60 leading-relaxed whitespace-pre-wrap">{str(e, 'description')}</p>
       )}
-      <div className="mt-6 grid grid-cols-2 gap-4">
+      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Field label="Environment">{str(e, 'environment')}</Field>
         <Field label="Created">{createdAt ? new Date(createdAt).toLocaleString() : '—'}</Field>
         <Field label="Updated">{updatedAt ? new Date(updatedAt).toLocaleString() : '—'}</Field>
@@ -199,8 +199,8 @@ export function ShareView() {
 
   if (needsPassword) {
     return (
-      <div className="h-screen w-screen bg-dark-950 flex items-center justify-center p-6">
-        <div className="w-full max-w-md rounded-xl border border-white/10 bg-white/[0.03] p-8 text-center">
+      <div className="min-h-full w-full flex items-center justify-center p-6">
+        <div className="w-full max-w-md portal-panel p-8 text-center">
           <Lock className="w-8 h-8 text-yellow-400 mx-auto mb-4" />
           <p className="text-white/80 text-sm mb-4">This share link is password protected.</p>
           {passwordError && (
@@ -218,7 +218,7 @@ export function ShareView() {
           <div className="flex gap-2">
             <button
               onClick={() => loadShared(password)}
-              className="flex-1 rounded-lg bg-yellow-400 text-black text-xs font-semibold px-4 py-2.5 hover:bg-yellow-300 transition"
+              className="flex-1 rounded-lg portal-primary text-xs font-semibold px-4 py-2.5 hover:bg-yellow-300 transition"
             >
               Unlock
             </button>
@@ -236,7 +236,7 @@ export function ShareView() {
 
   if (state.status === 'loading') {
     return (
-      <div className="h-screen w-screen bg-dark-950 flex items-center justify-center">
+      <div className="min-h-full w-full flex items-center justify-center">
         <div className="h-5 w-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
       </div>
     );
@@ -244,8 +244,8 @@ export function ShareView() {
 
   if (state.status === 'error') {
     return (
-      <div className="h-screen w-screen bg-dark-950 flex items-center justify-center p-6">
-        <div className="w-full max-w-md rounded-xl border border-white/10 bg-white/[0.03] p-8 text-center">
+      <div className="min-h-full w-full flex items-center justify-center p-6">
+        <div className="w-full max-w-md portal-panel p-8 text-center">
           <AlertTriangle className="w-8 h-8 text-yellow-400 mx-auto mb-4" />
           <p className="text-white/80 text-sm">{state.message}</p>
           <button
@@ -261,10 +261,10 @@ export function ShareView() {
 
   const { entityType, entity } = state;
   const typeLabel  = entityType === 'incident' ? 'Incident' : entityType === 'deployment' ? 'Deployment' : 'Project';
-  const entityName = str(entity, 'name') || str(entity, 'title') || 'Shared resource';
+  const entityName = str(entity, 'title') || str(entity, 'name') || str(entity, 'id') || 'Shared resource';
 
   return (
-    <div className="min-h-screen bg-dark-950 p-6">
+    <div className="min-h-full p-6">
       <div className="w-full max-w-3xl mx-auto mb-6">
         <div className="flex items-center gap-3 text-xs text-white/40">
           <span className="font-medium text-white/50 tracking-wide uppercase">AETHER IDP</span>
@@ -273,15 +273,15 @@ export function ShareView() {
         </div>
       </div>
 
-      <div className="w-full max-w-3xl mx-auto rounded-xl border border-white/10 bg-white/[0.03] p-6">
-        <Field label="Name">{entityName}</Field>
-        <div className="mt-6">
+      <div className="w-full max-w-3xl mx-auto portal-panel p-6">
+        <h1 className="text-lg font-semibold tracking-tight">{entityName}</h1>
+        <div className="mt-3">
           {entityType === 'incident'   && <IncidentView   entity={entity} />}
           {entityType === 'deployment' && <DeploymentView entity={entity} />}
           {entityType === 'project'    && <ProjectView    entity={entity} />}
         </div>
 
-        <div className="mt-6 pt-4 border-t border-white/10 flex items-center justify-between text-[11px] text-white/30">
+        <div className="mt-6 pt-4 border-t border-white/10 flex gap-3 flex-wrap items-center justify-between text-[11px] text-zinc-500">
           <span>Read-only shared link — expires if configured</span>
           {token && <span className="font-mono opacity-50">{token.slice(0, 8)}…</span>}
         </div>

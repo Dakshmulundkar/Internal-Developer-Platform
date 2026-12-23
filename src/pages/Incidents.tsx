@@ -1,3 +1,4 @@
+import { SourceIcon } from '../components/PluginIcon';
 import React, { useState, useEffect, useRef } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { aiExplanations } from '../data/seedData';
@@ -10,7 +11,7 @@ import {
 import { MentionInput } from '../components/MentionInput';
 import { MentionText } from '../components/MentionText';
 import { ShareDialog } from '../components/ShareDialog';
-import { alertSourceColor, alertSourceLabel } from '../lib/alertUtils';
+import { alertSourceColor } from '../lib/alertUtils';
 import type { Incident, IncidentSeverity, IncidentStatus } from '../types/platform';
 
 // ─────────────────────────────────────────────────────────────────────
@@ -29,7 +30,8 @@ interface RemediationStep {
 // ─────────────────────────────────────────────────────────────────────
 
 function getRemediationSteps(deploymentId?: string): RemediationStep[] {
-  const ai = deploymentId ? (aiExplanations as Record<string, { recommendations?: string[] }>)[deploymentId] : undefined;
+  // Seed explanations belong to demo data only; API mode gets real remediation from the backend.
+  const ai = deploymentId && !isApiAvailable() ? (aiExplanations as Record<string, { recommendations?: string[] }>)[deploymentId] : undefined;
   if (ai?.recommendations?.length) {
     const steps: RemediationStep[] = ai.recommendations.map((rec: string) => {
       const splitIdx = rec.search(/[.:]/);
@@ -103,7 +105,6 @@ const statusBadge = (status: IncidentStatus) => {
 };
 
 const sourceBadge = alertSourceColor;
-const sourceLabel = alertSourceLabel;
 
 // ─────────────────────────────────────────────────────────────────────
 // Tab types
@@ -238,9 +239,9 @@ export const Incidents: React.FC = () => {
 
   if (selectedId === null || !selectedIncident) {
     return (
-      <div className="space-y-0">
+      <div className="incident-list">
         {/* Jira-style page header */}
-        <div className="flex items-center justify-between pb-4 mb-4 border-b border-white/[0.06]">
+        <div className="portal-heading mb-4">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-red-500/10 border border-red-500/20 flex items-center justify-center">
               <AlertTriangle size={15} className="text-red-400" />
@@ -252,16 +253,12 @@ export const Incidents: React.FC = () => {
           </div>
         </div>
         {/* Task 5c — Tab bar */}
-        <div className="flex border-b border-white/[0.06] mb-0">
+        <div className="portal-segments mb-0">
           {(['all', 'open', 'critical', 'investigating', 'resolved'] as ListTab[]).map(tab => (
             <button
               key={tab}
               onClick={() => setListTab(tab)}
-              className={`capitalize px-4 pb-3 text-xs font-medium transition-colors flex items-center gap-1 ${
-                listTab === tab
-                  ? 'border-b-2 border-white text-white'
-                  : 'text-zinc-500 hover:text-zinc-300'
-              }`}
+              className="capitalize" aria-pressed={listTab === tab}
             >
               {tab}
               {tab === 'critical' && hasCritical && listTab !== 'critical' && (
@@ -302,7 +299,7 @@ export const Incidents: React.FC = () => {
         </div>
 
         {/* Search + service filter */}
-        <div className="flex gap-3 mb-3 items-center">
+        <div className="flex flex-wrap gap-3 mb-3 items-center">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-2.5 text-zinc-600" size={13} />
             <input
@@ -327,11 +324,11 @@ export const Incidents: React.FC = () => {
         </div>
 
         {/* Task 5e — Incident table */}
-        <div className="w-full bg-white/[0.03] border border-white/[0.06] rounded-xl overflow-hidden">
+        <div className="portal-panel portal-table">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-white/[0.06]">
-                {['', 'TITLE', 'SEVERITY', 'SOURCE', 'INFO', 'TAGS', 'STATUS'].map(col => (
+                {['', 'Title', 'Severity', 'Source', 'Info', 'Tags', 'Status'].map(col => (
                   <th key={col} className="px-4 py-3 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">
                     {col}
                   </th>
@@ -358,14 +355,14 @@ export const Incidents: React.FC = () => {
                     <tr
                       key={inc.id}
                       onClick={() => { setSelectedId(inc.id); setActiveTab('overview'); setFeedbackSubmitted(false); }}
-                      className="group hover:bg-white/[0.02] cursor-pointer border-b border-white/[0.06] last:border-0 transition-colors"
+                      className="incident-entry group hover:bg-white/[0.02] cursor-pointer border-b border-white/[0.06] last:border-0 transition-colors"
                     >
                       {/* Checkbox */}
                       <td className="px-4 py-3.5 w-8">
                         <input
                           type="checkbox"
                           onClick={e => e.stopPropagation()}
-                          className="opacity-0 group-hover:opacity-100 transition-opacity w-4 h-4 accent-white cursor-pointer"
+                          aria-label={`Select ${inc.title}`} className="sm:opacity-0 focus:opacity-100 checked:opacity-100 group-hover:opacity-100 transition-opacity w-4 h-4 cursor-pointer"
                         />
                       </td>
                       {/* Title */}
@@ -389,7 +386,7 @@ export const Incidents: React.FC = () => {
                       {/* Source */}
                       <td className="px-4 py-3.5">
                         <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold font-mono border ${sourceBadge(inc.provider)}`}>
-                          {sourceLabel(inc.provider)}
+                          <SourceIcon source={inc.provider} />
                         </span>
                       </td>
                       {/* Info */}
@@ -473,16 +470,16 @@ export const Incidents: React.FC = () => {
       </button>
 
       {/* Task 6b — Title row */}
-      <div className="flex items-center gap-3 mb-4">
+      <div className="flex flex-wrap items-center gap-3 my-4">
         <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold font-mono border ${sourceBadge(selectedIncident.provider)}`}>
-          {sourceLabel(selectedIncident.provider)}
+          <SourceIcon source={selectedIncident.provider} />
         </span>
         <h2 className="text-xl font-semibold text-white tracking-tight">{selectedIncident.title}</h2>
         {isAdminForIncident ? (
           <div className="relative ml-auto" ref={assignRef}>
             <button
               onClick={() => { setAssignOpen(!assignOpen); setResolveOpen(false); setIgnoreOpen(false); }}
-              className="flex items-center gap-1.5 bg-white text-black hover:bg-zinc-200 text-xs font-medium px-3 py-1.5 rounded-md transition-all"
+              className="flex items-center gap-1.5 portal-primary text-xs font-medium px-3 py-1.5 rounded-md transition-all"
             >
               Assign <ChevronDown size={12} />
             </button>
@@ -521,7 +518,7 @@ export const Incidents: React.FC = () => {
         ) : (
           <button
             onClick={() => setShowShare(true)}
-            className="ml-auto flex items-center gap-1.5 bg-dark-800 text-zinc-300 border border-white/[0.06] text-xs font-medium px-3 py-1.5 rounded-md transition-all hover:bg-dark-700"
+            className="ml-auto flex items-center gap-1.5 portal-secondary text-xs font-medium px-3 py-1.5 rounded-md transition-all hover:bg-dark-700"
           >
             <Share2 size={12} /> Share
           </button>
@@ -538,16 +535,12 @@ export const Incidents: React.FC = () => {
       )}
 
       {/* Task 6c — 4-tab bar */}
-      <div className="flex border-b border-white/[0.06] mb-4">
+      <div className="portal-segments mb-4">
         {(['overview', 'locations', 'feedback', 'activity'] as DetailTab[]).map(tab => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
-            className={`capitalize px-4 pb-3 text-xs font-medium transition-colors ${
-              activeTab === tab
-                ? 'border-b-2 border-white text-white'
-                : 'text-zinc-500 hover:text-zinc-300'
-            }`}
+            className="capitalize" aria-pressed={activeTab === tab}
           >
             {tab}
           </button>
@@ -555,15 +548,15 @@ export const Incidents: React.FC = () => {
       </div>
 
       {/* Task 6d — Split layout */}
-      <div className="flex gap-6 items-start">
+      <div className="flex flex-col xl:flex-row gap-6 items-start">
         {/* ── LEFT PANEL ── */}
-        <div className="flex-1 min-w-0 space-y-4">
+        <div className="w-full xl:flex-1 min-w-0 space-y-4">
 
           {/* ── OVERVIEW TAB — Task 7 ── */}
           {activeTab === 'overview' && (
             <>
               {/* Task 7a — Incident Details KV card */}
-              <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 relative overflow-hidden">
+              <div className="portal-panel p-5 relative overflow-hidden">
                 <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider mb-4">Incident Details</h4>
                 <div className="space-y-0 divide-y divide-white/[0.06]">
                   {[
@@ -620,7 +613,7 @@ export const Incidents: React.FC = () => {
 
               {/* Security Context — shown only for security triage incidents */}
               {selectedIncident.securityMetadata && Object.keys(selectedIncident.securityMetadata).length > 0 && (
-                <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-4 relative overflow-hidden">
+                <div className="portal-panel p-5 space-y-4 relative overflow-hidden">
                   <div className="flex items-center gap-2 mb-1">
                     <Shield size={13} className="text-purple-400" />
                     <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">Security Context</h4>
@@ -749,7 +742,7 @@ export const Incidents: React.FC = () => {
 
               {/* Task 7c — Related Alerts */}
               {relatedAlerts.length > 0 && (
-                <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 relative overflow-hidden">
+                <div className="portal-panel p-5 relative overflow-hidden">
                   <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider mb-3">Related Alerts</h4>
                   <div className="space-y-2">
                     {relatedAlerts.map(alert => (
@@ -759,7 +752,7 @@ export const Incidents: React.FC = () => {
                         className="flex items-start gap-3 p-3 bg-white/[0.02] border border-white/[0.06] rounded-lg cursor-pointer hover:bg-white/[0.03] transition-all"
                       >
                         <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold font-mono border shrink-0 ${sourceBadge(alert.source)}`}>
-                          {sourceLabel(alert.source)}
+                          <SourceIcon source={alert.source} />
                         </span>
                         <div className="flex-1 min-w-0">
                           <p className="text-xs text-zinc-300 font-medium">{alert.title}</p>
@@ -791,7 +784,7 @@ export const Incidents: React.FC = () => {
                   { label: 'Occurrences', value: occurrences, color: 'text-zinc-200' },
                   { label: 'Open Incidents', value: openIncidents, color: 'text-amber-400' },
                 ].map(stat => (
-                  <div key={stat.label} className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4 relative overflow-hidden">
+                  <div key={stat.label} className="portal-panel p-4 relative overflow-hidden">
                     <div className={`text-2xl font-bold font-mono ${stat.color}`}>{stat.value}</div>
                     <div className="text-[10px] text-zinc-500 mt-1">{stat.label}</div>
                   </div>
@@ -803,7 +796,7 @@ export const Incidents: React.FC = () => {
               {projectDeploys.length === 0 ? (
                 <p className="text-xs text-zinc-600 italic">No deployments found for this project.</p>
               ) : (
-                <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl relative overflow-hidden">
+                <div className="portal-panel relative overflow-hidden">
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-white/[0.06]">
@@ -853,7 +846,7 @@ export const Incidents: React.FC = () => {
 
           {/* ── FEEDBACK TAB — Task 9 ── */}
           {activeTab === 'feedback' && (
-            <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-5 relative overflow-hidden">
+            <div className="portal-panel p-5 space-y-5 relative overflow-hidden">
               <div>
                 <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider mb-1">Feedback</h4>
                 <p className="text-xs text-zinc-500">Help improve incident detection accuracy by sharing your assessment.</p>
@@ -936,7 +929,7 @@ export const Incidents: React.FC = () => {
                   setFeedbackComment('');
                 }}
                 disabled={feedbackIsReal === null}
-                className="bg-white text-black hover:bg-zinc-200 font-medium text-xs px-4 py-2 rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                className="portal-primary font-medium text-xs px-4 py-2 rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Submit
               </button>
@@ -965,7 +958,7 @@ export const Incidents: React.FC = () => {
 
               {/* Task 10b — Comment input */}
               {selectedIncident.status !== 'resolved' && (
-                <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4 space-y-3 relative overflow-hidden">
+                <div className="portal-panel p-4 space-y-3 relative overflow-hidden">
                   <MentionInput
                     value={commentText}
                     onChange={setCommentText}
@@ -981,7 +974,7 @@ export const Incidents: React.FC = () => {
                         setCommentText('');
                       }
                     }}
-                    className="bg-white text-black hover:bg-zinc-200 font-medium text-xs px-4 py-2 rounded-lg transition-all flex items-center gap-1.5"
+                    className="portal-primary font-medium text-xs px-4 py-2 rounded-lg transition-all flex items-center gap-1.5"
                   >
                     <Send size={12} /> Submit
                   </button>
@@ -1051,9 +1044,9 @@ export const Incidents: React.FC = () => {
         </div>
 
         {/* ── RIGHT SIDEBAR — Tasks 11–13 ── */}
-        <div className="w-80 shrink-0 sticky top-0 space-y-4">
+        <div className="w-full xl:w-80 shrink-0 xl:sticky top-0 space-y-4">
           {/* Task 11 — Details card */}
-          <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
+          <div className="portal-panel p-5">
             <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider mb-4">Details</h4>
 
             {/* Task 11a — Status badge */}
@@ -1075,7 +1068,7 @@ export const Incidents: React.FC = () => {
                 <div className="relative" ref={resolveRef}>
                   <button
                     onClick={() => { setResolveOpen(!resolveOpen); setIgnoreOpen(false); }}
-                    className="flex items-center gap-1.5 bg-white text-black hover:bg-zinc-200 text-xs font-medium px-3 py-1.5 rounded-md transition-all"
+                    className="flex items-center gap-1.5 portal-primary text-xs font-medium px-3 py-1.5 rounded-md transition-all"
                   >
                     Resolve <ChevronDown size={12} />
                   </button>
@@ -1106,7 +1099,7 @@ export const Incidents: React.FC = () => {
                 <div className="relative" ref={ignoreRef}>
                   <button
                     onClick={() => { setIgnoreOpen(!ignoreOpen); setResolveOpen(false); }}
-                    className="flex items-center gap-1.5 bg-dark-800 text-zinc-300 border border-white/[0.06] text-xs font-medium px-3 py-1.5 rounded-md transition-all hover:bg-dark-700"
+                    className="flex items-center gap-1.5 portal-secondary text-xs font-medium px-3 py-1.5 rounded-md transition-all hover:bg-dark-700"
                   >
                     Ignore <ChevronDown size={12} />
                   </button>
@@ -1180,7 +1173,7 @@ export const Incidents: React.FC = () => {
           </div>
 
           {/* Task 13 — How to remediate */}
-          <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
+          <div className="portal-panel p-5">
             <div className="flex items-center gap-2 mb-4">
               <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">How to remediate</h4>
               {aiSteps && (

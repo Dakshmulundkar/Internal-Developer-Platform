@@ -1,9 +1,10 @@
+import { SourceIcon } from '../components/PluginIcon';
 import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { isApiAvailable, api } from '../services/api';
 import {
   Activity, Search, AlertTriangle, CheckCircle, Clock,
-  ExternalLink, Bug, Filter, ChevronRight, ShieldAlert, Code,
+  ExternalLink, Bug, ChevronRight, ShieldAlert, Code,
   Zap, Play, RefreshCw, Loader
 } from 'lucide-react';
 import type { AlertSource, AlertSeverity, AlertStatus, SentryIssue } from '../types/platform';
@@ -24,37 +25,6 @@ const statusColor = (s: AlertStatus) => {
     case 'resolved': return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20';
     case 'pending':  return 'bg-amber-500/10 text-amber-400 border-amber-500/20';
     default:         return 'text-zinc-500 bg-white/5 border-white/[0.06]';
-  }
-};
-
-const sourceIcon = (source: AlertSource) => {
-  const base = 'text-[9px] font-black font-mono px-1.5 py-0.5 rounded border ';
-  switch (source) {
-    case 'grafana':  return <span className={base + 'bg-orange-500/10 text-orange-400 border-orange-500/25'}>GF</span>;
-    case 'newrelic': return <span className={base + 'bg-green-500/10 text-green-400 border-green-500/25'}>NR</span>;
-    case 'sentry':   return <span className={base + 'bg-violet-500/10 text-violet-400 border-violet-500/25'}>SN</span>;
-    case 'vercel':   return <span className={base + 'bg-white/5 text-zinc-300 border-white/[0.06]'}>VC</span>;
-    case 'netlify':  return <span className={base + 'bg-teal-500/10 text-teal-400 border-teal-500/25'}>NF</span>;
-    case 'datadog':  return <span className={base + 'bg-purple-500/10 text-purple-400 border-purple-500/25'}>DD</span>;
-    case 'uptimerobot': return <span className={base + 'bg-green-500/10 text-green-400 border-green-500/25'}>UR</span>;
-    case 'rollbar':  return <span className={base + 'bg-red-500/10 text-red-400 border-red-500/25'}>RB</span>;
-    case 'bugsnag':  return <span className={base + 'bg-pink-500/10 text-pink-400 border-pink-500/25'}>BG</span>;
-    case 'pagerduty': return <span className={base + 'bg-green-500/10 text-green-400 border-green-500/25'}>PD</span>;
-    case 'opsgenie': return <span className={base + 'bg-blue-500/10 text-blue-400 border-blue-500/25'}>OG</span>;
-    case 'prometheus': return <span className={base + 'bg-orange-500/10 text-orange-400 border-orange-500/25'}>PM</span>;
-    case 'elastic':  return <span className={base + 'bg-blue-500/10 text-blue-300 border-blue-500/25'}>EL</span>;
-    case 'dynatrace': return <span className={base + 'bg-teal-500/10 text-teal-400 border-teal-500/25'}>DT</span>;
-    case 'honeycomb': return <span className={base + 'bg-yellow-500/10 text-yellow-400 border-yellow-500/25'}>HC</span>;
-    case 'statuspage': return <span className={base + 'bg-blue-500/10 text-blue-400 border-blue-500/25'}>SP</span>;
-    case 'victorops': return <span className={base + 'bg-green-500/10 text-green-400 border-green-500/25'}>VO</span>;
-    case 'sonarqube': return <span className={base + 'bg-blue-500/10 text-blue-400 border-blue-500/25'}>SQ</span>;
-    case 'snyk':     return <span className={base + 'bg-violet-500/10 text-violet-400 border-violet-500/25'}>SK</span>;
-    case 'argocd':   return <span className={base + 'bg-orange-500/10 text-orange-400 border-orange-500/25'}>AC</span>;
-    case 'raygun':   return <span className={base + 'bg-orange-500/10 text-orange-400 border-orange-500/25'}>RG</span>;
-    case 'airbrake': return <span className={base + 'bg-red-500/10 text-red-400 border-red-500/25'}>AB</span>;
-    case 'kubernetes': return <span className={base + 'bg-blue-500/10 text-blue-400 border-blue-500/25'}>K8</span>;
-    case 'cloudwatch': return <span className={base + 'bg-amber-500/10 text-amber-400 border-amber-500/25'}>CW</span>;
-    default:         return <span className={base + 'bg-white/5 text-zinc-400 border-white/[0.06]'}>{String(source).slice(0,2).toUpperCase()}</span>;
   }
 };
 
@@ -108,11 +78,11 @@ export const Monitoring: React.FC = () => {
     }
   }, [projects, targetProjectId]);
 
-  const refreshAlerts = async () => {
+  const refreshAlerts = async (fresh = true) => {
     if (!isApiAvailable()) return;
     setIsRefreshing(true);
     try {
-      const data = await api.monitoring.getAlerts();
+      const data = await api.monitoring.getAlerts(fresh);
       if (Array.isArray(data)) {
         const mapped = data.map((r: Record<string, unknown>) => ({
           id: r.id,
@@ -140,8 +110,8 @@ export const Monitoring: React.FC = () => {
 
   useEffect(() => {
     if (!isApiAvailable()) return;
-    refreshAlerts();
-    const timer = setInterval(refreshAlerts, 6000);
+    void refreshAlerts(false);
+    const timer = setInterval(() => void refreshAlerts(), 6000);
     return () => clearInterval(timer);
   }, []);
 
@@ -217,7 +187,6 @@ export const Monitoring: React.FC = () => {
 
   const firing   = monitoringAlerts.filter(a => a.status === 'firing').length;
   const resolved = monitoringAlerts.filter(a => a.status === 'resolved').length;
-  const critical = monitoringAlerts.filter(a => a.severity === 'critical').length;
 
   const filteredAlerts = monitoringAlerts.filter(a => {
     const matchSearch = a.title.toLowerCase().includes(search.toLowerCase()) ||
@@ -234,23 +203,23 @@ export const Monitoring: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Page header */}
-      <div className="relative overflow-hidden bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="card-glow" style={{ background: '#FBBF24' }}></div>
+      <div className="portal-heading">
+
         <div>
           <h3 className="text-base font-semibold text-white flex items-center gap-2">
             <Activity size={18} className="text-amber-400" />
             Monitoring & Observability
           </h3>
           <p className="text-xs text-zinc-400 mt-1">
-            Unified view of alerts from Grafana, Datadog, Sentry, and deployment providers.
+            Track alerts from Grafana, Datadog, Sentry, and your deployment providers.
           </p>
         </div>
-        <div className="flex gap-3 text-xs font-mono shrink-0">
-          <div className="bg-red-500/10 border border-red-500/20 shadow-glow-red px-3 py-1.5 rounded-lg">
+        <div className="flex flex-wrap gap-2 text-xs">
+          <div className="bg-red-500/10 border border-red-500/20 px-3 py-1.5 rounded-lg">
             <span className="text-red-400 font-bold">{firing}</span>
             <span className="text-zinc-500 ml-1">firing</span>
           </div>
-          <div className="bg-emerald-500/10 border border-emerald-500/20 shadow-glow-green px-3 py-1.5 rounded-lg">
+          <div className="bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-lg">
             <span className="text-emerald-400 font-bold">{resolved}</span>
             <span className="text-zinc-500 ml-1">resolved</span>
           </div>
@@ -262,16 +231,16 @@ export const Monitoring: React.FC = () => {
       </div>
 
       {/* Live Testing & Observability Trigger Panel */}
-      <div className="relative overflow-hidden bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-4">
-        <div className="card-glow" style={{ background: '#3B82F6' }}></div>
+      <div className="relative overflow-hidden portal-panel p-5 space-y-4">
+
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
             <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider flex items-center gap-2">
               <Zap size={14} className="text-amber-400" />
-              Live Testing Service & Event Generator
+              Live testing
             </h4>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Probe deployed test application and trigger real events that flow through backend monitoring into Supabase.
+              Send requests to a deployed app to test monitoring and generate real events.
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -286,7 +255,7 @@ export const Monitoring: React.FC = () => {
                 </option>
               ))}
             </select>
-            <div className="flex items-center gap-1.5 bg-black/40 border border-white/[0.08] px-2.5 py-1 rounded-lg">
+            <div className="inline-field">
               <span className="text-[10px] text-zinc-500 font-mono">Target:</span>
               <input
                 type="text"
@@ -314,7 +283,7 @@ export const Monitoring: React.FC = () => {
               </span>
             )}
             <button
-              onClick={refreshAlerts}
+              onClick={() => void refreshAlerts()}
               title="Refresh alerts"
               className="p-1.5 rounded-lg border border-white/[0.06] hover:bg-white/[0.04] text-zinc-400 hover:text-white transition-all"
             >
@@ -396,13 +365,13 @@ export const Monitoring: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 border border-white/[0.06] rounded-lg overflow-hidden w-fit text-xs font-semibold">
+      <div className="portal-segments">
         {([
           { id: 'alerts', label: `Monitoring Alerts (${monitoringAlerts.length})` },
           { id: 'sentry', label: `Sentry Issues (${sentryIssues.length})` },
         ] as const).map(t => (
           <button key={t.id} onClick={() => setTab(t.id)}
-            className={`px-4 py-2 transition-all ${tab === t.id ? 'bg-white text-black' : 'bg-white/[0.03] text-zinc-400 hover:bg-white/5'}`}>
+            aria-pressed={tab === t.id}>
             {t.label}
           </button>
         ))}
@@ -470,7 +439,7 @@ export const Monitoring: React.FC = () => {
             </div>
 
             {/* Alert list */}
-            <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl overflow-hidden">
+            <div className="portal-panel overflow-hidden">
               {filteredAlerts.length === 0 ? (
                 <div className="p-8 text-center text-zinc-600">
                   <Activity size={24} className="mx-auto mb-2 text-zinc-700" />
@@ -487,7 +456,7 @@ export const Monitoring: React.FC = () => {
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap mb-1">
-                            {sourceIcon(alert.source)}
+                            <SourceIcon source={alert.source} size={16} />
                             <span className={`text-[9px] font-semibold font-mono px-1.5 py-0.5 rounded border uppercase ${severityColor(alert.severity)}`}>
                               {alert.severity}
                             </span>
@@ -528,10 +497,10 @@ export const Monitoring: React.FC = () => {
           {/* Alert detail panel */}
           <div className="lg:col-span-1">
             {activeDetail ? (
-              <div className="relative overflow-hidden bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-4 sticky top-0">
+              <div className="relative overflow-hidden portal-panel p-5 space-y-4 sticky top-0">
                 <div className="border-b border-white/[0.06] pb-3">
                   <div className="flex items-center gap-2 flex-wrap mb-2">
-                    {sourceIcon(activeDetail.source)}
+                    <SourceIcon source={activeDetail.source} size={16} />
                     <span className={`text-[9px] font-semibold font-mono px-1.5 py-0.5 rounded border uppercase ${severityColor(activeDetail.severity)}`}>{activeDetail.severity}</span>
                     <span className={`text-[9px] font-semibold font-mono px-1.5 py-0.5 rounded border uppercase ${statusColor(activeDetail.status)}`}>{activeDetail.status}</span>
                   </div>
@@ -604,7 +573,7 @@ export const Monitoring: React.FC = () => {
                 </div>
               </div>
             ) : (
-              <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-8 text-center text-zinc-600">
+              <div className="portal-panel p-8 text-center text-zinc-600">
                 <Activity size={28} className="mx-auto mb-2 text-zinc-700" />
                 <p className="text-xs font-semibold text-zinc-300">Select an alert</p>
                 <p className="text-[11px] mt-1">Click any alert to view details and linked resources.</p>
@@ -625,12 +594,12 @@ export const Monitoring: React.FC = () => {
           </div>
 
           {sentryLoading ? (
-            <div className="relative overflow-hidden bg-white/[0.03] border border-white/[0.06] rounded-xl p-12 text-center text-zinc-500">
+            <div className="relative overflow-hidden portal-panel p-12 text-center text-zinc-500">
               <Loader size={20} className="mx-auto mb-3 text-zinc-600 animate-spin" />
               <p className="text-xs text-zinc-400">Loading Sentry issues…</p>
             </div>
           ) : sentryIssues.length === 0 ? (
-            <div className="relative overflow-hidden bg-white/[0.03] border border-white/[0.06] rounded-xl p-12 text-center text-zinc-500">
+            <div className="relative overflow-hidden portal-panel p-12 text-center text-zinc-500">
               <Bug size={28} className="mx-auto mb-3 text-zinc-600" />
               <p className="text-xs font-semibold text-zinc-300">No Sentry Issues Reported</p>
               <p className="text-[11px] text-zinc-500 mt-1 max-w-sm mx-auto">
@@ -646,7 +615,7 @@ export const Monitoring: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl overflow-hidden">
+            <div className="portal-panel portal-table">
               <table className="w-full text-xs text-left border-collapse">
                 <thead>
                   <tr className="border-b border-white/[0.06] text-[10px] font-semibold text-zinc-500 uppercase tracking-wider bg-white/[0.02]">

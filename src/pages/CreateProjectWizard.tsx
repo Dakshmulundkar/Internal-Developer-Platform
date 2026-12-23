@@ -1,8 +1,10 @@
+import { SiGithub } from 'react-icons/si';
 import React, { useState, useRef } from 'react';
 import { usePlatform } from '../context/PlatformContext';
+import { isApiAvailable } from '../services/api';
 import { 
   ArrowLeft, ArrowRight, CheckCircle2, Cpu, 
-  Github, GitBranch, Key, Check, Info, AlertCircle 
+  GitBranch, Key, Check, Info, AlertCircle
 } from 'lucide-react';
 import type { ProviderType, EnvironmentType } from '../types/platform';
 
@@ -53,19 +55,24 @@ export const CreateProjectWizard: React.FC = () => {
       }
       setValidationError('');
     } else if (step === 5) {
-      if (!apiToken) {
-        setValidationError('API Token credential access token is required for authentication integration.');
-        return;
+      if (isApiAvailable()) {
+        // Provider tokens are configured in Plugins → Integrations, not here.
+        setValidationError('');
+      } else {
+        if (!apiToken) {
+          setValidationError('API Token credential access token is required for authentication integration.');
+          return;
+        }
+        setValidationError('');
+
+        // Demo mode only: simulate credential verification checks
+        setConnectionState('testing');
+        if (connectionTimerRef.current) clearTimeout(connectionTimerRef.current);
+        connectionTimerRef.current = setTimeout(() => {
+          setConnectionState('success');
+          connectionTimerRef.current = null;
+        }, 2500);
       }
-      setValidationError('');
-      
-      // Simulate credential verification checks
-      setConnectionState('testing');
-      if (connectionTimerRef.current) clearTimeout(connectionTimerRef.current);
-      connectionTimerRef.current = setTimeout(() => {
-        setConnectionState('success');
-        connectionTimerRef.current = null;
-      }, 2500);
     }
     
     setStep(prev => Math.min(prev + 1, 6));
@@ -100,7 +107,7 @@ export const CreateProjectWizard: React.FC = () => {
   ];
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
+    <div className="max-w-3xl mx-auto space-y-6">
       {/* Back button */}
       <button
         onClick={() => navigateTo('projects')}
@@ -111,7 +118,7 @@ export const CreateProjectWizard: React.FC = () => {
       </button>
 
       {/* Step Indicators */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4">
+      <div className="portal-panel p-4">
         <div className="flex justify-between items-center relative px-2">
           {/* Connector Line */}
           <div className="absolute top-1/2 left-4 right-4 h-0.5 bg-white/[0.06] -translate-y-1/2 -z-10 wizard-connector"></div>
@@ -146,7 +153,7 @@ export const CreateProjectWizard: React.FC = () => {
       )}
 
       {/* Wizard Form Panels */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-6 min-h-[300px] flex flex-col justify-between">
+      <div className="portal-panel p-6 min-h-[300px] flex flex-col justify-between">
         
         {/* STEP 1: Metadata */}
         {step === 1 && (
@@ -192,7 +199,7 @@ export const CreateProjectWizard: React.FC = () => {
               <div>
                 <label className="block text-xs font-semibold text-zinc-400 mb-1">GitHub Owner/Organization</label>
                 <div className="relative">
-                  <Github className="absolute left-3 top-3 text-zinc-600" size={16} />
+                  <SiGithub className="absolute left-3 top-3 text-zinc-600" size={16} />
                   <input
                     type="text"
                     required
@@ -224,7 +231,7 @@ export const CreateProjectWizard: React.FC = () => {
               <h3 className="text-sm font-semibold text-white mb-1">Deployment Provider</h3>
               <p className="text-[11px] text-zinc-400">Select where the application is hosted. Aether does not host code, we integrate via APIs.</p>
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div 
                 onClick={() => setProvider('vercel')}
                 className={`border rounded-xl p-5 cursor-pointer transition-all flex flex-col justify-between h-36 ${
@@ -272,7 +279,7 @@ export const CreateProjectWizard: React.FC = () => {
             <div className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-zinc-400 mb-1">Target Environment Scope</label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {(['production', 'staging', 'preview'] as EnvironmentType[]).map(env => (
                     <button
                       key={env}
@@ -315,9 +322,16 @@ export const CreateProjectWizard: React.FC = () => {
         {step === 5 && (
           <div className="space-y-4">
             <div>
-              <h3 className="text-sm font-semibold text-white mb-1">Credentials Access integration</h3>
-              <p className="text-[11px] text-zinc-400">Configure OAuth tokens or personal access keys to read build lists.</p>
+              <h3 className="text-sm font-semibold text-white mb-1">
+                {isApiAvailable() ? 'Hosting provider credentials' : 'Credentials Access integration'}
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                {isApiAvailable()
+                  ? 'Provider tokens are configured through Plugins → Integrations after the service is created. You can continue without a token here.'
+                  : 'Configure OAuth tokens or personal access keys to read build lists.'}
+              </p>
             </div>
+            {!isApiAvailable() && (
             <div className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-zinc-400 mb-1">
@@ -361,6 +375,7 @@ export const CreateProjectWizard: React.FC = () => {
                 </div>
               )}
             </div>
+            )}
           </div>
         )}
 
@@ -423,7 +438,7 @@ export const CreateProjectWizard: React.FC = () => {
             <button
               onClick={nextStep}
               disabled={connectionState === 'testing'}
-              className="bg-white text-black hover:bg-zinc-200 disabled:opacity-50 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5"
+              className="portal-primary disabled:opacity-50 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5"
             >
               Continue
               <ArrowRight size={12} />

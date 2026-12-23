@@ -1,10 +1,11 @@
+import { PluginIcon } from '../components/PluginIcon';
 import React, { useState, useRef, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { isApiAvailable, api } from '../services/api';
 import { pluginDefinitions } from '../data/seedData';
 import {
-  Puzzle, Search, CheckCircle, XCircle, AlertCircle, RefreshCw,
-  Settings, Trash2, Plus, ExternalLink, Zap, ShieldCheck, Clock
+  Puzzle, Search, AlertCircle, RefreshCw,
+  Settings, Trash2, Plus, ShieldCheck, Clock
 } from 'lucide-react';
 import type { PluginCategory, PluginStatus } from '../types/platform';
 
@@ -82,21 +83,21 @@ export const Integrations: React.FC = () => {
     deployment: 'text-blue-400 bg-blue-500/10 border-blue-500/20',
     monitoring: 'text-orange-400 bg-orange-500/10 border-orange-500/20',
     error_tracking: 'text-violet-400 bg-violet-500/10 border-violet-500/20',
-    source_control: 'text-zinc-600 bg-zinc-100 border-zinc-200',
+    source_control: 'text-zinc-300 bg-white/5 border-white/10',
     collaboration: 'text-cyan-400 bg-cyan-500/10 border-cyan-500/20',
   };
 
   return (
     <div className="space-y-6">
       {/* Page header */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="portal-heading">
         <div>
           <h3 className="text-base font-semibold text-white flex items-center gap-2">
             <Puzzle size={18} className="text-violet-400" />
             Plugin Marketplace
           </h3>
           <p className="text-xs text-zinc-400 mt-1">
-            Connect external services through plugins. Each plugin normalizes external events into the IDP's common format.
+            Connect your tools to bring deployments, alerts, and incidents into Aether.
           </p>
         </div>
         <div className="flex items-center gap-3 text-xs font-mono text-zinc-500 shrink-0">
@@ -110,26 +111,23 @@ export const Integrations: React.FC = () => {
       </div>
 
       {/* Plugin architecture note */}
-      <div className="bg-amber-500/5 border border-amber-500/20 rounded-xl p-4 text-xs text-zinc-400 leading-relaxed flex gap-3">
-        <Zap size={16} className="text-amber-400 shrink-0 mt-0.5" />
-        <div>
-          <span className="font-semibold text-zinc-200 block mb-1">Plugin Data Flow</span>
-          External Provider API/Webhook → Plugin Adapter → Event Normalizer → Core IDP Services → Dashboard · Alerts · Incidents · AI Context · Rollback Support
-        </div>
-      </div>
+      <details className="portal-panel px-4 py-3 text-xs text-zinc-400">
+        <summary className="cursor-pointer text-zinc-200 font-medium">How plugin data flows through Aether</summary>
+        <p className="mt-2">Plugin adapters receive events from provider APIs and webhooks. Aether converts them to a common format for the dashboard, alerts, incidents, AI analysis, and rollbacks.</p>
+      </details>
 
       {/* Tabs + search + category filters */}
-      <div className="flex flex-col md:flex-row gap-4 items-stretch md:items-center">
-        <div className="flex border border-white/[0.06] rounded-lg overflow-hidden text-xs font-semibold">
+      <div className="plugin-filters">
+        <div className="portal-segments">
           {(['all', 'installed'] as const).map(t => (
             <button key={t} onClick={() => setTab(t)}
-              className={`px-4 py-2 capitalize transition-all ${tab === t ? 'bg-white text-black' : 'bg-white/[0.03] text-zinc-400 hover:bg-white/5'}`}>
+              aria-pressed={tab === t}>
               {t === 'all' ? `All Plugins (${pluginDefinitions.length})` : `Installed (${pluginInstallations.length})`}
             </button>
           ))}
         </div>
 
-        <div className="relative flex-1 max-w-xs">
+        <div className="relative flex-1 min-w-0">
           <Search className="absolute left-3 top-2.5 text-zinc-600" size={14} />
           <input value={search} onChange={e => setSearch(e.target.value)}
             placeholder="Search plugins..."
@@ -152,30 +150,30 @@ export const Integrations: React.FC = () => {
 
       {/* Plugin cards grid */}
       {filteredDefs.length === 0 ? (
-        <div className="text-center py-12 text-zinc-600 bg-white/[0.03] border border-white/[0.06] rounded-xl">
+        <div className="text-center py-12 text-zinc-600 portal-panel">
           <Puzzle size={28} className="mx-auto mb-2 text-zinc-700" />
           <p className="text-sm font-semibold text-white">No plugins matched</p>
           <p className="text-xs mt-1">Try adjusting your filters or search term.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="portal-catalog">
           {filteredDefs.map(def => {
             const installation = pluginInstallations.find(p => p.pluginId === def.id);
             const isInstalled = !!installation;
             const isInstalling = installingId === def.id;
 
             return (
-              <div key={def.id} className={`bg-white/[0.03] border rounded-xl overflow-hidden transition-all hover:-translate-y-0.5 ${
+              <div key={def.id} className={`plugin-card portal-panel ${
                 installation?.status === 'error'
                   ? 'border-red-500/20 hover:border-red-500/30'
                   : isInstalled ? 'border-white/10 hover:border-white/[0.15]' : 'border-white/[0.06] hover:border-white/10'
               }`}>
                 {/* Card header */}
-                <div className="p-5 border-b border-white/[0.06]">
+                <div className="p-5 flex-1 border-b border-white/[0.06]">
                   <div className="flex items-start justify-between gap-3 mb-3">
                     {/* Icon badge */}
-                    <div className={`w-10 h-10 rounded-lg flex items-center justify-center text-xs font-black font-mono border shrink-0 ${categoryColorMap[def.category]}`}>
-                      {def.iconLabel}
+                    <div className="portal-icon">
+                      <PluginIcon id={def.id} label={def.iconLabel} />
                     </div>
                     <div className="flex-1 min-w-0">
                       <h4 className="font-semibold text-white text-sm">{def.name}</h4>
@@ -188,11 +186,11 @@ export const Integrations: React.FC = () => {
 
                 {/* Capability tags */}
                 <div className="px-5 py-3 flex flex-wrap gap-1.5 border-b border-white/[0.06]">
-                  <span className={`text-[9px] font-bold px-2 py-0.5 rounded border font-mono ${categoryColorMap[def.category]}`}>
-                    {def.category.replace('_', ' ').toUpperCase()}
+                  <span className={`text-[9px] font-medium capitalize px-2 py-0.5 rounded border ${categoryColorMap[def.category]}`}>
+                    {def.category.replace('_', ' ')}
                   </span>
                   {def.capabilities.slice(0, 3).map(cap => (
-                    <span key={cap} className="text-[9px] text-zinc-500 bg-black/20 border border-white/5 px-1.5 py-0.5 rounded font-mono">{cap}</span>
+                    <span key={cap} className="text-[9px] text-zinc-500 bg-black/20 border border-white/5 px-1.5 py-0.5 rounded">{cap}</span>
                   ))}
                 </div>
 
@@ -221,7 +219,7 @@ export const Integrations: React.FC = () => {
                 </div>
 
                 {/* Action footer */}
-                <div className="px-5 py-3 flex items-center justify-between gap-2">
+                <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-2">
                   {isInstalled ? (
                     <>
                       {isAdmin ? (
@@ -258,7 +256,7 @@ export const Integrations: React.FC = () => {
                     <button
                       onClick={() => handleInstall(def.id)}
                       disabled={isInstalling}
-                      className="flex items-center gap-1.5 text-xs font-medium text-black bg-white hover:bg-zinc-200 disabled:opacity-60 px-3 py-1.5 rounded-lg transition-all"
+                      className="flex items-center gap-1.5 text-xs font-medium portal-primary disabled:opacity-60 px-3 py-1.5 rounded-lg transition-all"
                     >
                       {isInstalling ? <RefreshCw size={12} className="animate-spin" /> : <Plus size={12} />}
                       {isInstalling ? 'Installing...' : 'Install Plugin'}
@@ -284,7 +282,7 @@ export const Integrations: React.FC = () => {
             </p>
             <div className="flex justify-end gap-3 pt-2 border-t border-white/[0.06]">
               <button onClick={() => setConfirmRemoveId(null)}
-                className="px-3 py-1.5 rounded bg-dark-800 hover:bg-dark-700 border border-white/[0.06] text-zinc-300 text-xs font-medium">
+                className="px-3 py-1.5 rounded portal-secondary text-zinc-300 text-xs font-medium">
                 Cancel
               </button>
               <button onClick={() => handleRemove(confirmRemoveId)}

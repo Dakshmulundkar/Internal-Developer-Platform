@@ -1,7 +1,9 @@
+import { PluginIcon } from '../components/PluginIcon';
+import { SiGithub } from 'react-icons/si';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { 
-  Search, Plus, Github, ArrowRight, FolderGit2, MoreVertical, Trash2
+  Search, Plus, ArrowRight, FolderGit2, MoreVertical, Trash2
 } from 'lucide-react';
 import type { Project, DeploymentStatus } from '../types/platform';
 
@@ -124,7 +126,7 @@ export const Projects: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header controls */}
-      <div className="flex flex-col md:flex-row gap-4 items-stretch md:items-center justify-between">
+      <div className="portal-toolbar">
         {/* Search & Filters */}
         <div className="flex flex-wrap items-center gap-3 flex-1 max-w-2xl">
           <div className="relative flex-1 min-w-[200px]">
@@ -133,7 +135,7 @@ export const Projects: React.FC = () => {
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search services by project or repository name..."
+              placeholder="Search projects or repositories…"
               className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md text-xs font-mono py-2 pl-10 pr-4"
             />
           </div>
@@ -166,7 +168,7 @@ export const Projects: React.FC = () => {
         {/* Add Project Button */}
         <button
           onClick={() => navigateTo('create-project')}
-          className="bg-white text-black hover:bg-zinc-200 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center justify-center gap-1.5"
+          className="portal-primary font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center justify-center gap-1.5"
         >
           <Plus size={14} />
           Register Service
@@ -175,7 +177,7 @@ export const Projects: React.FC = () => {
 
       {/* Services List */}
       {filteredProjects.length === 0 ? (
-        <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-12 text-center max-w-lg mx-auto">
+        <div className="portal-panel p-12 text-center max-w-lg mx-auto">
           <FolderGit2 className="mx-auto text-zinc-600 mb-3" size={32} />
           <h3 className="text-sm font-semibold text-white mb-1">No services matched criteria</h3>
           <p className="text-xs text-zinc-400 mb-4">
@@ -183,18 +185,18 @@ export const Projects: React.FC = () => {
           </p>
           <button
             onClick={() => navigateTo('create-project')}
-            className="bg-dark-800 hover:bg-dark-700 border border-white/[0.06] text-zinc-200 font-medium py-1.5 px-3 rounded text-xs transition-all"
+            className="portal-secondary text-zinc-200 font-medium py-1.5 px-3 rounded text-xs transition-all"
           >
             Register first service
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="portal-catalog">
           {filteredProjects.map((project) => (
             <div 
               key={project.id}
               onClick={() => handleCardClick(project.id)}
-              className={`relative bg-white/[0.03] border rounded-xl overflow-hidden transition-all hover:-translate-y-1 cursor-pointer ${
+              className={`relative project-card portal-panel cursor-pointer ${
                 deletingId === project.id ? 'opacity-50 pointer-events-none' : ''
               } ${
                 project.status === 'failed' 
@@ -202,7 +204,6 @@ export const Projects: React.FC = () => {
                   : 'border-white/[0.06] hover:border-white/10'
               }`}
             >
-              <div className="card-glow" style={{ background: project.status === 'failed' ? '#F87171' : '#3B82F6' }}></div>
               {/* Card Header */}
               <div className="p-5 border-b border-white/[0.06]">
                 <div className="flex justify-between items-start gap-2 mb-2">
@@ -234,16 +235,16 @@ export const Projects: React.FC = () => {
                     </div>
                   </div>
                 </div>
-                <p className="text-zinc-400 text-xs line-clamp-2 h-8 leading-normal mt-1.5">{project.description}</p>
+                <p className="text-zinc-400 text-xs line-clamp-2 h-10 leading-normal mt-1.5">{project.description}</p>
               </div>
 
               {/* Card Meta Body */}
-              <div className="p-5 space-y-3 bg-white/[0.02]">
+              <div className="project-meta p-5 space-y-3">
                 {/* Repository details */}
                 <div className="flex justify-between text-xs">
                   <span className="text-zinc-500">Repository</span>
                   <div className="flex items-center gap-1 font-mono text-[10px] text-zinc-300">
-                    <Github size={10} className="text-zinc-600" />
+                    <SiGithub size={14} className="text-zinc-400" />
                     <span>{project.repoOwner}/{project.repoName}</span>
                   </div>
                 </div>
@@ -288,7 +289,7 @@ export const Projects: React.FC = () => {
                             p.status === 'connected' ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' :
                             p.status === 'error' ? 'text-red-400 bg-red-500/10 border-red-500/20' :
                             'text-zinc-500 bg-white/5 border-white/[0.06]'
-                          }`}>{p.pluginName.slice(0,2).toUpperCase()}</span>
+                          }`} title={p.pluginName} aria-label={p.pluginName}><PluginIcon id={p.pluginId} label={p.pluginName.slice(0, 2).toUpperCase()} size={14} /></span>
                         ))}
                       </div>
                     </div>
@@ -297,11 +298,11 @@ export const Projects: React.FC = () => {
               </div>
 
               {/* Card Footer Actions */}
-              <div className="px-5 py-3.5 bg-white/[0.01] border-t border-white/[0.06] flex items-center justify-between">
-                <span className="text-xs font-medium text-zinc-400 flex items-center gap-1">
+              <div className="px-5 py-3.5 border-t border-white/[0.06] flex flex-wrap gap-2 items-center justify-between">
+                <button className="text-xs font-medium text-zinc-400 flex items-center gap-1">
                   Manage Project
                   <ArrowRight size={12} />
-                </span>
+                </button>
 
                 {project.status === 'failed' && (
                   <button

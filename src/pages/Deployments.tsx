@@ -1,9 +1,6 @@
 import React, { useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
-import { 
-  Search, Filter, Github, ChevronRight, Clock,
-  ArrowRight, ShieldAlert, CheckCircle2, History, RefreshCw 
-} from 'lucide-react';
+import { Search, ChevronRight, History, RefreshCw } from 'lucide-react';
 import type { DeploymentStatus } from '../types/platform';
 
 export const Deployments: React.FC = () => {
@@ -50,7 +47,7 @@ export const Deployments: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Filtering */}
-      <div className="flex flex-col md:flex-row gap-4 items-stretch md:items-center justify-between">
+      <div className="portal-toolbar">
         <div className="flex flex-wrap items-center gap-3 flex-1 max-w-2xl">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="absolute left-3 top-2.5 text-zinc-600" size={16} />
@@ -58,7 +55,7 @@ export const Deployments: React.FC = () => {
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search by commit message, hash, or project..."
+              placeholder="Search commits or projects…"
               className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md text-xs font-mono py-2 pl-10 pr-4"
             />
           </div>
@@ -92,7 +89,7 @@ export const Deployments: React.FC = () => {
         <button
           onClick={handleSync}
           disabled={isSyncing}
-          className="px-3.5 py-2 rounded-lg border border-white/[0.08] hover:bg-white/[0.04] text-zinc-200 text-xs font-medium transition-all flex items-center gap-1.5 shrink-0"
+          className="px-3.5 py-2 rounded-lg portal-secondary text-xs font-medium transition-all flex items-center gap-1.5 shrink-0"
         >
           <RefreshCw size={13} className={isSyncing ? 'animate-spin' : ''} />
           {isSyncing ? 'Syncing...' : 'Sync Deployments'}
@@ -100,42 +97,42 @@ export const Deployments: React.FC = () => {
       </div>
 
       {/* Table List */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl overflow-hidden">
+      <div className="portal-panel portal-table">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-white/[0.06] text-[10px] font-semibold text-zinc-500 uppercase tracking-wider bg-white/[0.02]">
-                <th className="p-4">PROJECT</th>
-                <th className="p-4">VERSION</th>
-                <th className="p-4">COMMIT MESSAGE</th>
-                <th className="p-4">BRANCH</th>
-                <th className="p-4">STATUS</th>
-                <th className="p-4">DURATION</th>
-                <th className="p-4">DEPLOYED DATE</th>
-                <th className="p-4 text-right">ACTION</th>
+                <th className="p-4">Project</th>
+                <th className="p-4">Version</th>
+                <th className="p-4">Commit message</th>
+                <th className="p-4">Branch</th>
+                <th className="p-4">Status</th>
+                <th className="p-4">Duration</th>
+                <th className="p-4">Deployed date</th>
+                <th className="p-4 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06] text-zinc-300">
               {filteredDeploys.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-12 text-center text-zinc-500">
+                  <td colSpan={8} className="p-6 sm:p-12 text-center text-zinc-500">
                     <History size={28} className="mx-auto mb-3 text-zinc-600" />
                     <p className="text-xs font-semibold text-zinc-300">No Matching Deployments</p>
                     <p className="text-[11px] text-zinc-500 mt-1 max-w-sm mx-auto">
                       Sync builds from your connected provider or configure your deployment URL under Integrations.
                     </p>
-                    <div className="mt-4 flex items-center justify-center gap-2">
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                       <button
                         onClick={handleSync}
                         disabled={isSyncing}
-                        className="px-3 py-1.5 rounded-lg bg-white text-black text-xs font-medium hover:bg-zinc-200 transition-all flex items-center gap-1.5"
+                        className="portal-primary"
                       >
                         <RefreshCw size={12} className={isSyncing ? 'animate-spin' : ''} />
                         {isSyncing ? 'Syncing...' : 'Sync Deployments'}
                       </button>
                       <button
                         onClick={() => navigateTo('integrations')}
-                        className="px-3 py-1.5 rounded-lg border border-white/[0.08] hover:bg-white/[0.04] text-zinc-300 text-xs font-medium transition-all"
+                        className="portal-secondary"
                       >
                         Manage Integrations
                       </button>
@@ -145,10 +142,10 @@ export const Deployments: React.FC = () => {
               ) : (
 
                 filteredDeploys.map((deploy) => (
-                  <tr key={deploy.id} className="hover:bg-white/[0.02] group transition-all">
+                  <tr key={deploy.id} className="deployment-entry group transition-all">
                     {/* Project & Provider */}
                     <td className="p-4 font-semibold text-white">
-                      <div>{deploy.projectName}</div>
+                      <button className="text-left hover:underline" onClick={() => navigateTo('deployment-details', { deploymentId: deploy.id })}>{deploy.projectName}</button>
                       <span className="text-[9px] font-bold text-zinc-600 font-mono uppercase mt-0.5 block">
                         {deploy.provider}
                       </span>
@@ -167,7 +164,7 @@ export const Deployments: React.FC = () => {
                           <img src={deploy.authorAvatar} alt="" className="w-3.5 h-3.5 rounded-full" />
                         )}
                         <span className="text-[10px] text-zinc-500 font-mono">
-                          SHA: {deploy.commitHash} by {deploy.author}
+                          SHA: {deploy.commitHash}{deploy.author && ` by ${deploy.author}`}
                         </span>
                       </div>
                     </td>

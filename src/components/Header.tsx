@@ -1,10 +1,12 @@
+import { SiGithub } from 'react-icons/si';
+import { AIAssistantFAB } from './AIAssistantFAB';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { isApiAvailable } from '../services/api';
 import {
   Bell, Search, AlertCircle, Rocket, Folder, RotateCcw, Loader,
   LayoutDashboard, FolderGit2, History, Activity, RefreshCw,
-  Zap, CalendarClock, Puzzle, Settings, Shield, User, Users, Bot, Github,
+  Zap, CalendarClock, Puzzle, Settings, Shield, User, Users, Menu, UserPlus, type LucideIcon,
   ChevronDown, Moon, Sun, Monitor, Palette, Eye, KeyRound, FlaskConical, LogOut, Check
 } from 'lucide-react';
 
@@ -22,7 +24,7 @@ interface PageEntry {
   id: string;
   title: string;
   desc: string;
-  icon: React.FC<{ size?: number; className?: string }>;
+  icon: LucideIcon | typeof SiGithub;
   aliases: string[];
 }
 
@@ -38,10 +40,9 @@ const PAGES: PageEntry[] = [
   { id: 'notifications',     title: 'Notifications',       desc: 'Audit logs and alerts',                    icon: Bell,            aliases: ['alerts', 'logs', 'audit'] },
   { id: 'settings',          title: 'Settings',            desc: 'Instance configuration and preferences',   icon: Settings,        aliases: ['config', 'preferences', 'setup'] },
   { id: 'integrations',     title: 'Plugins',             desc: 'Plugin marketplace — install and configure plugins', icon: Puzzle,          aliases: ['integrations', 'extensions', 'addons', 'plugins'] },
-  { id: 'settings:providers',        title: 'Deployment Providers', desc: 'GitHub, Vercel, Netlify connections',  icon: Github,    aliases: ['github', 'vercel', 'netlify', 'git'] },
+  { id: 'settings:providers',        title: 'Deployment Providers', desc: 'GitHub, Vercel, Netlify connections',  icon: SiGithub,    aliases: ['github', 'vercel', 'netlify', 'git'] },
   { id: 'settings:notifications',    title: 'Notification Settings', desc: 'Configure email and platform alerts', icon: Bell,      aliases: ['email', 'alerts config'] },
   { id: 'settings:security-webhook', title: 'Security Webhook',     desc: 'GitHub webhook signature verification', icon: Shield, aliases: ['webhook', 'security', 'github'] },
-  { id: 'settings:account',          title: 'Account',               desc: 'Name, description, and password',      icon: User,       aliases: ['name', 'password', 'describe', 'profile', 'me'] },
   { id: 'settings:team',             title: 'Team Management',       desc: 'Invite members and manage roles',     icon: Users,      aliases: ['members', 'invite', 'roles', 'permissions'] },
   { id: 'settings:appearance',       title: 'Appearance',            desc: 'Theme and visual settings',           icon: Palette,    aliases: ['theme', 'dark', 'light', 'look'] },
   { id: 'settings:account',          title: 'Account',               desc: 'Name, description, and password',      icon: User,       aliases: ['name', 'password', 'describe'] },
@@ -49,7 +50,7 @@ const PAGES: PageEntry[] = [
   { id: 'settings:credentials',      title: 'Credentials',           desc: 'API keys for installed plugins',       icon: KeyRound,   aliases: ['api', 'keys', 'tokens', 'secrets'] },
 ];
 
-const TYPE_ICONS: Record<string, React.FC<{ size?: number; className?: string }>> = {
+const TYPE_ICONS: Record<string, LucideIcon> = {
   incident: AlertCircle,
   deployment: Rocket,
   project: Folder,
@@ -65,7 +66,7 @@ const TYPE_LABELS: Record<string, string> = {
   page: 'Page',
 };
 
-export const Header: React.FC = () => {
+export function Header({ onOpenNavigation }: { onOpenNavigation: () => void }) {
   const {
     user,
     currentPage,
@@ -85,10 +86,8 @@ export const Header: React.FC = () => {
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
-  const [bellRect, setBellRect] = useState<{ top: number; right: number } | null>(null);
 
   const notificationRef = useRef<HTMLDivElement>(null);
-  const bellBtnRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
@@ -113,6 +112,12 @@ export const Header: React.FC = () => {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowUserMenu(false);
+        setShowThemeMenu(false);
+        setShowNotificationDropdown(false);
+        setSearchOpen(false);
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -124,12 +129,12 @@ export const Header: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!searchQuery.trim()) {
+    if (!searchQuery.trim() || !searchOpen) {
       setSearchResults([]);
       setSearchLoading(false);
       return;
     }
-    if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    let stale = false;
     setSearchLoading(true);
     debounceRef.current = window.setTimeout(async () => {
       const q = searchQuery.trim().toLowerCase();
@@ -153,13 +158,20 @@ export const Header: React.FC = () => {
           apiResults = (data.results || []) as SearchResult[];
         } catch { /* ignore */ }
       }
+      if (stale) return;
       setSearchResults([...pageMatches, ...apiResults]);
       setActiveIdx(0);
       setSearchLoading(false);
     }, 200);
-  }, [searchQuery]);
+    return () => {
+      stale = true;
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    };
+  }, [searchQuery, searchOpen]);
 
-  useEffect(() => () => { if (debounceRef.current) window.clearTimeout(debounceRef.current); }, []);
+  useEffect(() => {
+    searchRef.current?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [activeIdx]);
 
   const navigateToResult = useCallback((result: SearchResult) => {
     if (result.type === 'page') {
@@ -182,7 +194,7 @@ export const Header: React.FC = () => {
 
   const onSearchKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { setSearchOpen(false); searchInputRef.current?.blur(); return; }
-    if (searchResults.length === 0) return;
+    if (searchLoading || searchResults.length === 0) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx(i => (i + 1) % searchResults.length); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIdx(i => (i - 1 + searchResults.length) % searchResults.length); }
     else if (e.key === 'Enter') { e.preventDefault(); navigateToResult(searchResults[activeIdx]); }
@@ -195,7 +207,7 @@ export const Header: React.FC = () => {
 
   const getHeaderTitle = () => {
     switch (currentPage) {
-      case 'dashboard': return 'Operational Dashboard';
+      case 'dashboard': return 'Dashboard';
       case 'projects': return 'Project & Service Catalog';
       case 'create-project': return 'Register New Service';
       case 'project-details': return 'Service Details & Health';
@@ -222,29 +234,34 @@ export const Header: React.FC = () => {
     setShowUserMenu(false);
   };
 
+  const PageIcon = PAGES.find(p => p.id === currentPage)?.icon || LayoutDashboard;
+
   return (
-    <header className="h-[68px] bg-[rgba(0,0,0,0.2)] backdrop-blur-[20px] border-b border-white/[0.08] flex items-center justify-between px-8 shrink-0 relative z-30">
-      <div>
-        <h2 className="text-sm font-semibold text-white tracking-wide">{getHeaderTitle()}</h2>
-        <p className="text-[10px] text-zinc-500">Manage, monitor, and recover multi-cloud environments.</p>
+    <header className="workspace-header">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <button className="lg:hidden p-1" onClick={onOpenNavigation} aria-label="Open navigation"><Menu size={20} /></button>
+        <PageIcon className="hidden lg:block shrink-0" size={19} />
+        <h2 className="truncate">{getHeaderTitle()}</h2>
       </div>
 
-      <div className="flex items-center gap-3">
-        {/* Search */}
-        <div className="relative shrink-0 w-56 h-[34px]" ref={searchRef}>
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none" />
+      <div className="flex items-center gap-2 md:gap-3">
+        <div className={`workspace-search ${searchOpen ? 'is-open' : ''}`} ref={searchRef}>
+          <Search size={16} className="pointer-events-none" />
           <input
             ref={searchInputRef}
             type="text"
+            onClick={() => setSearchOpen(true)}
             value={searchQuery}
             onChange={e => { setSearchQuery(e.target.value); setSearchOpen(true); }}
             onFocus={() => setSearchOpen(true)}
             onKeyDown={onSearchKeyDown}
-            placeholder="Search all pages"
-            className="absolute inset-0 w-full h-full pl-9 pr-3 bg-white/[0.05] border border-white/[0.08] rounded-xl text-[12px] text-zinc-200 placeholder-zinc-500 focus:outline-none focus:ring-0 focus:border-white/[0.08] focus-visible:outline-none focus-visible:ring-0"
+            placeholder="Search anything…"
+            aria-label="Search pages and data"
           />
+          {!searchQuery && <kbd>{navigator.platform.includes('Mac') ? '⌘K' : 'Ctrl K'}</kbd>}
+          {searchOpen && <button className="min-[721px]:hidden" aria-label="Close search" onClick={() => setSearchOpen(false)}>Close</button>}
           {searchOpen && (
-            <div className="absolute left-0 top-full mt-1 w-56 bg-dark-950 border border-white/[0.06] rounded-xl shadow-xl z-50 overflow-hidden text-xs glass">
+            <div className="workspace-popover search-results text-xs">
               {searchLoading && (
                 <div className="flex items-center gap-2 px-4 py-3 text-[11px] text-zinc-500">
                   <Loader size={12} className="animate-spin" /> Searching…
@@ -263,7 +280,7 @@ export const Header: React.FC = () => {
                       ? (PAGES.find(p => p.id === result.id)?.icon || Search)
                       : (TYPE_ICONS[result.type] || Search);
                     return (
-                      <button key={result.id + idx} type="button"
+                      <button key={result.id + idx} type="button" data-selected={idx === activeIdx}
                         onClick={() => navigateToResult(result)}
                         onMouseEnter={() => setActiveIdx(idx)}
                         className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors ${idx === activeIdx ? 'bg-white/[0.04]' : ''}`}>
@@ -287,17 +304,17 @@ export const Header: React.FC = () => {
         </div>
 
         {/* Notifications */}
+        <AIAssistantFAB />
         <div className="relative w-8 h-8" ref={notificationRef}>
-          <button onClick={(e) => { const r = bellBtnRef.current?.getBoundingClientRect(); if (r) setBellRect({ top: r.bottom, right: r.right }); setShowNotificationDropdown(!showNotificationDropdown); }}
-            ref={bellBtnRef}
-            className={`absolute inset-0 w-full h-full rounded-[10px] transition-all flex items-center justify-center ${showNotificationDropdown ? 'bg-white/[0.1] text-white' : 'bg-white/[0.05] hover:bg-white/[0.1] text-white/40 hover:text-white'}`}>
+          <button onClick={() => setShowNotificationDropdown(!showNotificationDropdown)}
+            className="workspace-button h-full w-full" aria-label="Recent alerts" aria-expanded={showNotificationDropdown}>
             <Bell size={16} />
             {unreadNotifications.length > 0 && (
               <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 border border-dark-950"></span>
             )}
           </button>
           {showNotificationDropdown && (
-            <div style={bellRect ? { position: "fixed" as const, top: bellRect.top + 4, right: window.innerWidth - bellRect.right, zIndex: 9999 } : {}} className="w-80 bg-dark-950 border border-white/[0.06] rounded-xl shadow-xl z-50 overflow-hidden text-xs glass">
+            <div className="workspace-popover notifications-popover w-80 text-xs">
               <div className="p-3 border-b border-white/[0.06] flex justify-between items-center bg-white/[0.02]">
                 <span className="font-bold text-zinc-200">Recent Alerts</span>
                 <button onClick={() => { setShowNotificationDropdown(false); navigateTo('notifications'); }}
@@ -307,7 +324,7 @@ export const Header: React.FC = () => {
                 {notifications.length === 0 ? (
                   <div className="p-4 text-center text-zinc-500">No alerts found.</div>
                 ) : notifications.slice(0, 4).map(n => (
-                  <div key={n.id}
+                  <button type="button" key={n.id}
                     onClick={() => {
                       markNotificationAsRead(n.id);
                       setShowNotificationDropdown(false);
@@ -316,38 +333,31 @@ export const Header: React.FC = () => {
                       else if (n.projectId) navigateTo('project-details', { projectId: n.projectId });
                       else navigateTo('notifications');
                     }}
-                    className={`p-3 hover:bg-white/[0.02] transition-all cursor-pointer ${!n.read ? 'bg-white/[0.02] border-l-2 border-zinc-600' : ''}`}>
+                    className={`w-full text-left p-3 hover:bg-white/[0.02] transition-all cursor-pointer ${!n.read ? 'bg-white/[0.02] border-l-2 border-zinc-600' : ''}`}>
                     <div className="flex justify-between items-start mb-0.5">
                       <span className={`font-semibold ${n.type === 'incident' || n.type === 'error' ? 'text-red-400' : n.type === 'success' ? 'text-emerald-400' : 'text-zinc-200'}`}>{n.title}</span>
                       <span className="text-[9px] text-zinc-500">{new Date(n.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                     </div>
                     <p className="text-[11px] text-zinc-400 line-clamp-2 leading-relaxed">{n.message}</p>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
           )}
         </div>
 
-        {/* Settings Gear */}
-        <button onClick={() => navigateTo('settings')}
-          className="w-8 h-8 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.1] text-white/40 hover:text-white transition-all flex items-center justify-center"
-          title="Settings">
-          <Settings size={16} />
+        <button className="workspace-button invite-button" onClick={() => openSettingsCard('team')}>
+          <UserPlus size={15} /> Invite
         </button>
-
-        {/* User Menu */}
-        <div className="relative w-8 h-8" ref={userMenuRef}
-          onMouseEnter={() => setShowUserMenu(true)}
-          onMouseLeave={() => { setShowUserMenu(false); setShowThemeMenu(false); }}>
-          <button onClick={() => setShowUserMenu(!showUserMenu)}
+        <div className="relative w-8 h-8" ref={userMenuRef}>
+          <button onClick={() => setShowUserMenu(!showUserMenu)} aria-label="User menu" aria-expanded={showUserMenu}
             className="absolute inset-0 w-full h-full rounded-full border border-white/[0.06] hover:border-white/20 transition-all overflow-hidden">
             {user && <img src={user.avatarUrl} alt={user.name} className="w-full h-full object-cover" />}
           </button>
 
           {showUserMenu && (
-            <div className="absolute right-0 mt-1 w-56">
-            <div className="bg-[#1a1a24] border border-white/[0.08] rounded-xl shadow-2xl overflow-hidden text-xs">
+            <div className="workspace-popover w-56">
+            <div className="text-xs">
               {/* User header */}
               <div className="px-4 py-3 border-b border-white/[0.06]">
                 <div className="flex items-center gap-2">

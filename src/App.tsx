@@ -1,11 +1,11 @@
-import React, { lazy, Suspense } from 'react';
+import React, { lazy, Suspense, useRef } from 'react';
 import { PlatformProvider, usePlatform } from './context/PlatformContext';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { InviteBanner } from './components/InviteBanner';
 import { DemoModeBanner } from './components/DemoModeBanner';
-import { SearchModal } from './components/SearchModal';
-import { AIAssistantFAB } from './components/AIAssistantFAB';
+import './workspace.css';
+import './portal.css';
 
 // Login is small and on the critical path — keep it synchronous
 import { Login } from './pages/Login';
@@ -40,13 +40,16 @@ function PageLoader() {
 
 const AppContent: React.FC = () => {
   const { user, currentPage, authReady } = usePlatform();
+  const drawer = useRef<HTMLDialogElement>(null);
 
   // Public, auth-free share routes: /share/{type}/{id}?token=...
-  if (window.location.pathname.startsWith('/share/')) {
+  if (window.location.pathname.startsWith('/share/') || window.location.hash.startsWith('#/share/')) {
     return (
-      <Suspense fallback={<PageLoader />}>
-        <ShareView />
-      </Suspense>
+      <div className="workspace portal-page public-view">
+        <Suspense fallback={<PageLoader />}>
+          <ShareView />
+        </Suspense>
+      </div>
     );
   }
 
@@ -54,7 +57,7 @@ const AppContent: React.FC = () => {
   // has been validated, or a hard reload will flash-kick real sessions.
   if (!authReady) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-dark-950">
+      <div className="workspace flex h-dvh w-full items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <div className="w-6 h-6 rounded-full border-2 border-zinc-700 border-t-zinc-300 animate-spin" />
           <p className="text-xs text-zinc-500 font-mono">Restoring session…</p>
@@ -66,10 +69,10 @@ const AppContent: React.FC = () => {
   // Hard guard: never render protected pages without a user
   if (!user) {
     return (
-      <>
+      <div className="workspace auth-shell">
         <DemoModeBanner />
         <Login />
-      </>
+      </div>
     );
   }
 
@@ -97,20 +100,23 @@ const AppContent: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-dark-950">
+    <div className="workspace flex h-dvh overflow-hidden">
       <Sidebar />
+      <dialog ref={drawer} className="navigation-drawer" aria-label="Navigation"
+        onClick={event => { if (event.target === drawer.current) drawer.current?.close(); }}>
+        <Sidebar onClose={() => drawer.current?.close()} />
+      </dialog>
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
-        <Header />
+        <Header onOpenNavigation={() => drawer.current?.showModal()} />
         <DemoModeBanner />
         <InviteBanner />
-        <main className="flex-1 overflow-y-auto p-6 bg-dark-950">
+        <main key={currentPage} data-page={currentPage}
+          className={`workspace-content flex-1 overflow-auto ${currentPage === 'dashboard' ? '' : 'portal-page'}`}>
           <Suspense fallback={<PageLoader />}>
             {renderPage()}
           </Suspense>
         </main>
       </div>
-      <SearchModal />
-      <AIAssistantFAB />
     </div>
   );
 };

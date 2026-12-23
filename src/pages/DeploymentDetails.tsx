@@ -1,14 +1,16 @@
+import { SourceIcon } from '../components/PluginIcon';
 import React, { useState, useRef, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { 
   ArrowLeft, Terminal, Bot, RefreshCw, AlertCircle, 
-  Server, GitCommit, User, Sparkles, MessageSquare, Share2
+  Server, GitCommit, User, MessageSquare, Share2
 } from 'lucide-react';
 import { aiExplanations } from '../data/seedData';
+import { isApiAvailable, api } from '../services/api';
 import { ActivityFeed } from '../components/ActivityFeed';
 import { CommentSection } from '../components/CommentSection';
 import { ShareDialog } from '../components/ShareDialog';
-import { alertSourceColor, alertSourceLabel } from '../lib/alertUtils';
+import { alertSourceColor } from '../lib/alertUtils';
 import type { DeploymentStatus } from '../types/platform';
 
 export const DeploymentDetails: React.FC = () => {
@@ -17,11 +19,13 @@ export const DeploymentDetails: React.FC = () => {
     deployments, 
     navigateTo, 
     triggerWebhookSimulation,
+    refreshData,
     monitoringAlerts,
     sentryIssues,
   } = usePlatform();
 
   const [isRetrying, setIsRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const [showRollbackModal, setShowRollbackModal] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -35,11 +39,11 @@ export const DeploymentDetails: React.FC = () => {
 
   if (!deployment) {
     return (
-      <div className="text-center p-8 bg-white/[0.03] border border-white/[0.06] rounded-xl">
+      <div className="text-center p-8 portal-panel">
         <h3 className="text-sm font-semibold text-white mb-2">No active deployment selected</h3>
         <button 
           onClick={() => navigateTo('deployments')}
-          className="bg-white text-black hover:bg-zinc-200 font-medium py-1.5 px-3 rounded text-xs"
+          className="portal-primary font-medium py-1.5 px-3 rounded text-xs"
         >
           Select deployment
         </button>
@@ -53,15 +57,29 @@ export const DeploymentDetails: React.FC = () => {
   );
   const stableTarget = projectStableDeploys[0];
 
-  const handleRetryPipeline = () => {
+  const handleRetryPipeline = async () => {
+    if (!isApiAvailable()) {
+      setIsRetrying(true);
+      triggerWebhookSimulation(deployment.projectId, 'ready');
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = setTimeout(() => {
+        setIsRetrying(false);
+        retryTimerRef.current = null;
+        navigateTo('deployments');
+      }, 1500);
+      return;
+    }
     setIsRetrying(true);
-    triggerWebhookSimulation(deployment.projectId, 'ready');
-    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
-    retryTimerRef.current = setTimeout(() => {
-      setIsRetrying(false);
-      retryTimerRef.current = null;
+    setRetryError(null);
+    try {
+      await api.deployments.dispatch(deployment.projectId);
+      await refreshData();
       navigateTo('deployments');
-    }, 1500);
+    } catch (err) {
+      setRetryError(err instanceof Error ? err.message : 'Could not dispatch a build.');
+    } finally {
+      setIsRetrying(false);
+    }
   };
 
   const handleRollbackConfirm = () => {
@@ -69,8 +87,8 @@ export const DeploymentDetails: React.FC = () => {
     navigateTo('rollback-recovery', { projectId: deployment.projectId });
   };
 
-  // Get AI Analysis for this deployment if it failed
-  const aiAnalysis = aiExplanations[deployment.id];
+  // Seed AI Analysis is demo-only; API mode has no cached deployment diagnosis.
+  const aiAnalysis = !isApiAvailable() ? aiExplanations[deployment.id] : undefined;
 
   const getStatusStyle = (status: DeploymentStatus) => {
     switch (status) {
@@ -96,8 +114,8 @@ export const DeploymentDetails: React.FC = () => {
       {/* Summary grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Core Summary Card */}
-        <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 lg:col-span-2 space-y-4">
-          <div className="flex justify-between items-start border-b border-white/[0.06] pb-4">
+        <div className="portal-panel p-5 lg:col-span-2 space-y-4">
+          <div className="flex flex-wrap gap-3 justify-between items-start border-b border-white/[0.06] pb-4">
             <div>
               <div className="flex items-center gap-2 mb-2">
                 <span className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-wider bg-white/[0.03] border border-white/[0.06] px-2 py-0.5 rounded">
@@ -163,16 +181,18 @@ export const DeploymentDetails: React.FC = () => {
             <button
               onClick={handleRetryPipeline}
               disabled={isRetrying || deployment.status === 'building'}
-              className="bg-white text-black hover:bg-zinc-200 disabled:opacity-50 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5 font-mono"
+              className="portal-primary disabled:opacity-50 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5 font-mono"
             >
               <RefreshCw size={14} className={isRetrying ? 'animate-spin' : ''} />
-              {isRetrying ? 'Retrying Build...' : 'Re-Run Pipeline Webhook'}
+              {isRetrying
+                ? 'Re-Run in Progress...'
+                : isApiAvailable() ? 'Re-Run Pipeline' : 'Simulate Push Webhook'}
             </button>
 
             {deployment.status === 'failed' && stableTarget && (
               <button
                 onClick={() => setShowRollbackModal(true)}
-                className="bg-dark-800 text-zinc-300 border border-white/[0.06] hover:bg-dark-700 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5"
+                className="portal-secondary hover:bg-dark-700 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5"
               >
                 <Server size={14} />
                 Trigger Quick Rollback
@@ -181,12 +201,18 @@ export const DeploymentDetails: React.FC = () => {
 
             <button
               onClick={() => setShowShare(true)}
-              className="bg-dark-800 text-zinc-300 border border-white/[0.06] hover:bg-dark-700 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5"
+              className="portal-secondary hover:bg-dark-700 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5"
             >
               <Share2 size={14} />
               Share
             </button>
           </div>
+
+          {retryError && (
+            <div className="flex items-center gap-1.5 text-[11px] text-red-400 font-mono">
+              <AlertCircle size={12} /> {retryError}
+            </div>
+          )}
         </div>
 
         {showShare && (
@@ -199,7 +225,7 @@ export const DeploymentDetails: React.FC = () => {
         )}
 
         {/* Build Stages Progress Panel */}
-        <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-4">
+        <div className="portal-panel p-5 space-y-4">
           <h4 className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Build stages</h4>
           
           <div className="space-y-4 relative pl-4 before:content-[''] before:absolute before:left-[19px] before:top-2 before:bottom-2 before:w-0.5 before:bg-white/[0.06]">
@@ -258,10 +284,10 @@ export const DeploymentDetails: React.FC = () => {
           </div>
 
           {/* AI Analysis Diagnostic Assistance */}
-          <div className="bg-white/[0.03] border border-white/10 rounded-xl p-5 lg:col-span-2 space-y-4">
+          <div className="portal-panel p-5 lg:col-span-2 space-y-4">
             <div className="flex justify-between items-center border-b border-white/[0.06] pb-3">
               <h4 className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-2">
-                <Sparkles size={13} className="text-zinc-500" />
+                <Bot size={16} className="text-zinc-500" />
                 AI cause diagnosis
               </h4>
               {aiAnalysis && (
@@ -299,23 +325,27 @@ export const DeploymentDetails: React.FC = () => {
                     </ul>
                   </div>
                 </div>
-
-                <div className="pt-2">
-                  <button
-                    onClick={() => navigateTo('ai-assistant', { projectId: deployment.projectId, deploymentId: deployment.id })}
-                    className="bg-white/[0.03] hover:bg-white/5 border border-white/[0.06] text-zinc-300 font-medium py-1.5 px-3 rounded text-[11px] transition-all flex items-center gap-1.5"
-                  >
-                    <Bot size={12} />
-                    Consult AI Assistant
-                  </button>
-                </div>
               </div>
             ) : (
               <div className="text-center p-6">
-                <Bot size={28} className="text-zinc-600 mx-auto mb-2 animate-bounce" />
-                <p className="text-xs text-zinc-400">Triggering analysis diagnostics scanner...</p>
+                <Bot size={28} className="text-zinc-600 mx-auto mb-2" />
+                <p className="text-xs text-zinc-400">
+                  {isApiAvailable()
+                    ? 'No cached AI diagnosis for this deployment. Ask the AI Assistant for a live analysis.'
+                    : 'No AI diagnosis available for this deployment.'}
+                </p>
               </div>
             )}
+
+            <div className="pt-2">
+              <button
+                onClick={() => navigateTo('ai-assistant', { projectId: deployment.projectId, deploymentId: deployment.id })}
+                className="bg-white/[0.03] hover:bg-white/5 border border-white/[0.06] text-zinc-300 font-medium py-1.5 px-3 rounded text-[11px] transition-all flex items-center gap-1.5"
+              >
+                <Bot size={12} />
+                Consult AI Assistant
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -359,7 +389,6 @@ export const DeploymentDetails: React.FC = () => {
         );
 
         const sourceBadge = alertSourceColor;
-        const sourceLabel = alertSourceLabel;
         const sevClass = (sev: string) => {
           const m: Record<string, string> = {
             critical:'text-red-400 bg-red-500/10 border border-red-500/20',
@@ -385,7 +414,7 @@ export const DeploymentDetails: React.FC = () => {
         };
 
         return (
-          <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-5">
+          <div className="portal-panel p-5 space-y-5">
             <h4 className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Plugin signals near this deployment</h4>
 
             {/* Sub-section 1: Monitoring Alerts ±30 min */}
@@ -399,7 +428,7 @@ export const DeploymentDetails: React.FC = () => {
                     <div key={alert.id} onClick={() => navigateTo('monitoring')}
                       className="flex items-center gap-3 p-2.5 bg-white/[0.02] border border-white/[0.06] rounded-lg cursor-pointer hover:bg-white/[0.04] transition-all">
                       <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold font-mono border shrink-0 ${sourceBadge(alert.source)}`}>
-                        {sourceLabel(alert.source)}
+                        <SourceIcon source={alert.source} />
                       </span>
                       <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-mono border shrink-0 ${sevClass(alert.severity)}`}>
                         {alert.severity}
@@ -441,7 +470,7 @@ export const DeploymentDetails: React.FC = () => {
       })()}
 
       {/* Collaboration: activity feed + comments */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-4">
+      <div className="portal-panel p-5 space-y-4">
         <h4 className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-2">
           <MessageSquare size={13} className="text-zinc-600" />
           Collaboration
@@ -489,14 +518,14 @@ export const DeploymentDetails: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowRollbackModal(false)}
-                className="px-3 py-1.5 rounded bg-dark-800 hover:bg-dark-700 border border-white/[0.06] text-zinc-300 text-xs font-medium transition-all"
+                className="px-3 py-1.5 rounded portal-secondary text-zinc-300 text-xs font-medium transition-all"
               >
                 Abort
               </button>
               <button
                 type="button"
                 onClick={handleRollbackConfirm}
-                className="px-3 py-1.5 rounded bg-white text-black hover:bg-zinc-200 text-xs font-medium transition-all"
+                className="px-3 py-1.5 rounded portal-primary text-xs font-medium transition-all"
               >
                 Initiate Rollback Recovery
               </button>

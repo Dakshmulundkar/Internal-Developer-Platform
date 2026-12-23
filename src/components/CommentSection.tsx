@@ -103,6 +103,10 @@ export const CommentSection: React.FC<CommentSectionProps> = ({
   const submit = async () => {
     if (submitting) return;
     if (!text.trim() && pendingFiles.length === 0) return;
+    if (isApiAvailable() && !text.trim()) {
+      setError('Add a comment message to attach files.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
 
@@ -139,20 +143,6 @@ export const CommentSection: React.FC<CommentSectionProps> = ({
               userAvatar: user?.avatarUrl,
               content: comment.content as string || text,
               createdAt: comment.created_at as string || new Date().toISOString(),
-              attachments,
-            },
-            ...prev,
-          ]);
-        } else if (attachments.length > 0) {
-          // Files-only comment (backend requires content; simulate locally).
-          setComments(prev => [
-            {
-              id: 'c_' + Math.random().toString(36).substr(2, 9),
-              userId: user?.id || '',
-              userName: user?.name || 'User',
-              userAvatar: user?.avatarUrl,
-              content: '',
-              createdAt: new Date().toISOString(),
               attachments,
             },
             ...prev,

@@ -116,7 +116,7 @@ function SkeletonRows() {
   return (
     <div className="space-y-2" aria-hidden="true">
       {[0, 1, 2, 3].map(i => (
-        <div key={i} className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5 animate-pulse">
+        <div key={i} className="flex items-center gap-3 portal-panel p-3.5 animate-pulse">
           <div className="w-8 h-8 rounded-lg bg-white/[0.04] border border-white/[0.06] shrink-0" />
           <div className="flex-1 space-y-2 min-w-0">
             <div className="h-3 w-1/3 rounded bg-white/[0.06]" />
@@ -208,7 +208,7 @@ function ConfirmDialog({
           <button
             autoFocus
             onClick={onCancel}
-            className="bg-dark-800 text-zinc-300 border border-white/[0.06] hover:bg-dark-700 rounded-lg px-3 py-2 text-xs font-medium transition-colors"
+            className="portal-secondary hover:bg-dark-700 rounded-lg px-3 py-2 text-xs font-medium transition-colors"
           >
             Cancel
           </button>
@@ -375,7 +375,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
 
   if (!isApiAvailable()) {
     return (
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-12 text-center">
+      <div className="portal-panel p-12 text-center">
         <Zap size={22} className="text-zinc-600 mx-auto mb-3" />
         <p className="text-sm text-zinc-300 font-medium">Automation needs the backend</p>
         <p className="text-[11px] text-zinc-500 mt-1">Set <span className="font-mono text-zinc-400">VITE_API_URL</span> to configure automation rules and scheduled tasks.</p>
@@ -779,7 +779,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
       </div>
       <button
         onClick={onSave}
-        className="px-4 py-2 rounded-lg bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition-colors"
+        className="px-4 py-2 rounded-lg portal-primary text-xs font-semibold transition-colors"
       >
         {saveLabel}
       </button>
@@ -793,7 +793,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
         onChange={e => onChange(e.target.value)}
         placeholder={activeTab === 'rules' ? 'Rule name' : 'Task name'}
         aria-label={activeTab === 'rules' ? 'Rule name' : 'Task name'}
-        className="w-full bg-transparent border-none text-lg font-semibold text-white placeholder-zinc-700 focus:outline-none"
+        className="w-full px-3 py-2 font-semibold"
       />
       <p className="text-[10px] text-zinc-600 mt-0.5">{metaLine}</p>
     </div>
@@ -803,7 +803,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
   const labelCls = 'block text-[10px] font-medium uppercase tracking-wider text-zinc-500 mb-1.5';
 
   const SectionCard: React.FC<{ step: string; title: string; icon: React.ReactNode; extra?: React.ReactNode; children: React.ReactNode }> = ({ step, title, icon, extra, children }) => (
-    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4">
+    <div className="portal-panel p-4">
       <div className="flex items-center gap-2.5">
         <span className="w-5 h-5 rounded-full bg-white/[0.05] border border-white/[0.1] text-zinc-300 text-[10px] font-bold flex items-center justify-center shrink-0">{step}</span>
         <span className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">{icon}{title}</span>
@@ -819,7 +819,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
 
   const renderRuleComposer = () => {
     const condCard = (i: number) => (
-      <div key={`c${i}`} className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+      <div key={`c${i}`} className="portal-panel p-3">
         <div className="flex items-center gap-2">
           <span className="w-5 h-5 rounded-full bg-white/[0.05] border border-white/[0.1] text-[10px] font-bold text-zinc-300 flex items-center justify-center shrink-0">{i + 1}</span>
           <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Condition</span>
@@ -853,7 +853,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
       const action = ruleForm.actions[i];
       const meta = ACTION_META[action.type];
       return (
-        <div key={`a${i}`} className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+        <div key={`a${i}`} className="portal-panel p-3">
           <div className="flex items-center gap-2">
             <span className="w-5 h-5 rounded-full bg-white/[0.05] border border-white/[0.1] text-[10px] font-bold text-zinc-300 flex items-center justify-center shrink-0">{i + 1}</span>
             <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Action</span>
@@ -933,7 +933,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
 
         <div className="mt-4 grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-6 items-start">
           {/* Rule details rail */}
-          <div className="bg-white/[0.02] border border-white/[0.06] rounded-xl p-4 space-y-4 lg:sticky lg:top-4">
+          <div className="portal-panel p-4 space-y-4 lg:sticky lg:top-4">
             <h4 className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Rule details</h4>
             <div>
               <label className={labelCls}>Rule name</label>
@@ -1074,7 +1074,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
   }, [executions, editingRule]);
 
   const ExecutionsList = ({ executions }: { executions: Record<string, unknown>[] }) => (
-    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] divide-y divide-white/[0.05] overflow-hidden">
+    <div className="portal-panel divide-y divide-white/[0.05] overflow-hidden">
       {executions.map((ex, i) => {
         const status = (ex.status as string) || 'success';
         return (
@@ -1108,7 +1108,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
         {error && <div className="mt-3"><StateBanner kind="error" text={error} onDismiss={() => setError('')} /></div>}
 
         <div className="mt-4 grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-6 items-start">
-          <div className="bg-white/[0.02] border border-white/[0.06] rounded-xl p-4 space-y-4 lg:sticky lg:top-4">
+          <div className="portal-panel p-4 space-y-4 lg:sticky lg:top-4">
             <h4 className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Task details</h4>
             <div>
               <label className={labelCls}>Task name</label>
@@ -1293,7 +1293,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
           : 'Schedule recurring work — daily email digests, health checks, alert syncs or reports.'}
       </p>
       <button onClick={onCreate}
-        className="mt-5 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition-colors">
+        className="mt-5 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg portal-primary text-xs font-semibold transition-colors">
         <Plus size={13} /> {kind === 'rules' ? 'Create your first rule' : 'Schedule your first task'}
       </button>
     </div>
@@ -1318,7 +1318,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
         onDragOver={e => reorderRules.onDragOver(e, index)}
         onDragEnter={e => reorderRules.onDragEnter(e, index)}
         onDrop={e => reorderRules.onDrop(e, index)}
-        className={`group flex items-start gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5 transition-colors hover:bg-white/[0.04] ${dragging ? 'opacity-40' : ''} ${dropTarget ? 'ring-1 ring-inset ring-white/40' : ''}`}
+        className={`group flex items-start gap-2.5 portal-panel p-3.5 transition-colors hover:bg-white/[0.04] ${dragging ? 'opacity-40' : ''} ${dropTarget ? 'ring-1 ring-inset ring-white/40' : ''}`}
       >
         <div
           draggable
@@ -1393,7 +1393,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
         onDragOver={e => reorderTasks.onDragOver(e, index)}
         onDragEnter={e => reorderTasks.onDragEnter(e, index)}
         onDrop={e => reorderTasks.onDrop(e, index)}
-        className={`group flex items-start gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5 transition-colors hover:bg-white/[0.04] ${dragging ? 'opacity-40' : ''} ${dropTarget ? 'ring-1 ring-inset ring-white/40' : ''}`}
+        className={`group flex items-start gap-2.5 portal-panel p-3.5 transition-colors hover:bg-white/[0.04] ${dragging ? 'opacity-40' : ''} ${dropTarget ? 'ring-1 ring-inset ring-white/40' : ''}`}
       >
         <div
           draggable
@@ -1470,7 +1470,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
   return (
     <div className="space-y-6">
       {/* Page header */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="portal-heading">
         <div>
           <h3 className="text-base font-semibold text-white flex items-center gap-2">
             {activeTab === 'rules' ? <Zap size={16} className="text-zinc-400" /> : <CalendarClock size={16} className="text-zinc-400" />}
@@ -1483,7 +1483,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
               : 'Run recurring automations on a schedule.'}
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           {activeTab === 'tasks' && (
             <span className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-[11px] font-medium ${
               scheduler?.available && scheduler.running !== false
@@ -1499,7 +1499,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
           )}
           <button
             onClick={activeTab === 'rules' ? openCreateRule : openCreateTask}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg portal-primary text-xs font-semibold transition-colors"
           >
             <Plus size={13} /> New {activeTab === 'rules' ? 'rule' : 'task'}
           </button>
@@ -1507,18 +1507,16 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
       </div>
 
       {/* Tabs */}
-      <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.06] bg-white/[0.02] p-1" role="tablist" aria-label="Automation sections">
+      <div className="portal-segments" role="tablist" aria-label="Automation sections">
         <button
           role="tab" aria-selected={activeTab === 'rules'}
           onClick={() => { setTab('rules'); setView('list'); setError(''); setNotice(null); }}
-          className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors ${activeTab === 'rules' ? 'bg-white/[0.07] text-white' : 'text-zinc-500 hover:text-zinc-300'}`}
         >
           Event rules {rules.length > 0 && <span className="ml-1 text-[10px] font-mono opacity-70">{rules.length}</span>}
         </button>
         <button
           role="tab" aria-selected={activeTab === 'tasks'}
           onClick={() => { setTab('tasks'); setView('list'); setError(''); setNotice(null); }}
-          className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors ${activeTab === 'tasks' ? 'bg-white/[0.07] text-white' : 'text-zinc-500 hover:text-zinc-300'}`}
         >
           Scheduled tasks {tasks.length > 0 && <span className="ml-1 text-[10px] font-mono opacity-70">{tasks.length}</span>}
         </button>

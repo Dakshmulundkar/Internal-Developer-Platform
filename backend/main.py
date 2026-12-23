@@ -81,7 +81,7 @@ app = FastAPI(
 # In production FastAPI serves the frontend directly, so CORS is only needed
 # for external consumers. We still honour CORS_ORIGINS for flexibility.
 _extra_origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
-_all_origins = list({"http://localhost:5173"} | set(_extra_origins))
+_all_origins = list({"http://localhost:5173", settings.APP_FRONTEND_URL.rstrip("/")} | set(_extra_origins))
 
 app.add_middleware(
     CORSMiddleware,
@@ -131,6 +131,7 @@ from routers import projects  # noqa: E402
 from routers import rollback  # noqa: E402
 from routers import search  # noqa: E402
 from routers import security  # noqa: E402
+from routers import dashboard  # noqa: E402
 from routers import settings as settings_router  # noqa: E402
 from routers import github_token  # noqa: E402
 from routers import autofix  # noqa: E402
@@ -173,6 +174,7 @@ app.include_router(netlify_webhook.router, prefix="/webhooks", tags=["webhooks"]
 app.include_router(grafana_webhook.router, prefix="/webhooks", tags=["webhooks"])
 app.include_router(github_security_webhook.router, prefix="/webhooks", tags=["webhooks"])
 app.include_router(security.router)
+app.include_router(dashboard.router, prefix="/api", tags=["dashboard"])
 
 # Also accept direct /events intake from telemetry test runners
 app.add_api_route("/events", monitoring.ingest_event, methods=["POST"], tags=["monitoring"])

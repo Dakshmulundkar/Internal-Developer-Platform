@@ -49,6 +49,7 @@ export default defineConfig({
       '/notifications': { target: 'http://localhost:8001', changeOrigin: true },
       '/audit': { target: 'http://localhost:8001', changeOrigin: true },
       '/ai': { target: 'http://localhost:8001', changeOrigin: true },
+      '/repo/autofix': { target: 'http://localhost:8001', changeOrigin: true },
       '/monitoring': { target: 'http://localhost:8001', changeOrigin: true },
       '/plugins': { target: 'http://localhost:8001', changeOrigin: true },
       '/comments': { target: 'http://localhost:8001', changeOrigin: true },

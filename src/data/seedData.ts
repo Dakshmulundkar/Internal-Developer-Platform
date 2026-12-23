@@ -1,4 +1,4 @@
-import type { Project, Deployment, Incident, RollbackOperation, Notification, AuditLog, User, PluginDefinition, PluginInstallation, MonitoringAlert, SentryIssue, TeamMember, ArgoCDAppStatus } from '../types/platform';
+import type { Project, Deployment, Incident, RollbackOperation, Notification, AuditLog, User, PluginDefinition, PluginInstallation, MonitoringAlert, SentryIssue, TeamMember } from '../types/platform';
 
 export const currentUser: User = {
   id: 'u1',
@@ -1601,20 +1601,6 @@ export const initialSentryIssues: SentryIssue[] = [
   at bootstrapLambda (api/handler.ts:14:3)`,
   },
 ];
-
-// ─────────────────────────────────────────────────────────
-// ArgoCD Mock Status
-// ─────────────────────────────────────────────────────────
-export const mockArgoCDStatus: ArgoCDAppStatus = {
-  appName: 'idp-backend-production',
-  syncStatus: 'Synced',
-  healthStatus: 'Healthy',
-  currentImageTag: 'a1b2c3d',
-  lastSyncedAt: '2026-08-19T14:55:00Z',
-  repoUrl: 'https://github.com/Dakshmulundkar/Internal-Developer-Platform',
-  targetRevision: 'main',
-  namespace: 'idp-production',
-};
 
 // ─────────────────────────────────────────────────────────
 // Initial Team Members

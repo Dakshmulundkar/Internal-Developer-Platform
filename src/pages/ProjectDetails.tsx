@@ -1,13 +1,15 @@
+import { SourceIcon } from '../components/PluginIcon';
+import { SiGithub, SiSentry } from 'react-icons/si';
 import React, { useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import {
-  ArrowLeft, Github, ExternalLink, RefreshCw,
+  ArrowLeft, ExternalLink, RefreshCw,
   History, CheckCircle2, ChevronRight, HelpCircle, GitMerge,
   Activity, Bug, Server, Users, ChevronDown, ChevronUp, Plus, X, Share2
 } from 'lucide-react';
 import { ShareDialog } from '../components/ShareDialog';
 import { RepoHealthPanel } from '../components/RepoHealthPanel';
-import { alertSourceColor, alertSourceLabel } from '../lib/alertUtils';
+import { alertSourceColor } from '../lib/alertUtils';
 import type { DeploymentStatus, IncidentSeverity, ProjectRole } from '../types/platform';
 
 type ProjectTab = 'overview' | 'deployments' | 'monitoring' | 'errors' | 'infrastructure' | 'team';
@@ -22,7 +24,6 @@ const relTime = (ts: string) => {
 };
 
 const sourceBadge = alertSourceColor;
-const sourceLabel = alertSourceLabel;
 
 const levelPill = (level: string) => {
   const map: Record<string, string> = {
@@ -58,10 +59,10 @@ export const ProjectDetails: React.FC = () => {
 
   if (!project) {
     return (
-      <div className="text-center p-8 bg-white/[0.03] border border-white/[0.06] rounded-xl">
+      <div className="text-center p-8 portal-panel">
         <h3 className="text-sm font-semibold text-white mb-2">No active project selected</h3>
         <button onClick={() => navigateTo('projects')}
-          className="bg-white text-black hover:bg-zinc-200 font-medium py-1.5 px-3 rounded text-xs">
+          className="portal-primary font-medium py-1.5 px-3 rounded text-xs">
           Back to Projects
         </button>
       </div>
@@ -121,7 +122,7 @@ export const ProjectDetails: React.FC = () => {
       </button>
 
       {/* Title row */}
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap gap-4 items-start justify-between">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase ${
@@ -135,7 +136,7 @@ export const ProjectDetails: React.FC = () => {
           {getStatusIndicator(project.status)}
           <button
             onClick={() => setShowShare(true)}
-            className="flex items-center gap-1.5 bg-dark-800 text-zinc-300 border border-white/[0.06] text-xs font-medium px-3 py-1.5 rounded-md transition-all hover:bg-dark-700"
+            className="flex items-center gap-1.5 portal-secondary text-xs font-medium px-3 py-1.5 rounded-md transition-all hover:bg-dark-700"
           >
             <Share2 size={12} /> Share
           </button>
@@ -152,16 +153,12 @@ export const ProjectDetails: React.FC = () => {
       )}
 
       {/* 6-tab bar */}
-      <div className="flex border-b border-white/[0.06]">
+      <div className="portal-segments">
         {tabs.map(tab => {
           const Icon = tab.icon;
           return (
             <button key={tab.id} onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-1.5 px-4 pb-3 text-xs font-medium transition-colors ${
-                activeTab === tab.id
-                  ? 'border-b-2 border-white text-white'
-                  : 'text-zinc-500 hover:text-zinc-300'
-              }`}>
+              aria-pressed={activeTab === tab.id}>
               <Icon size={13} />
               {tab.label}
             </button>
@@ -172,13 +169,13 @@ export const ProjectDetails: React.FC = () => {
       {/* ── OVERVIEW TAB ── */}
       {activeTab === 'overview' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 lg:col-span-2 space-y-4">
+          <div className="portal-panel p-5 lg:col-span-2 space-y-4">
             <p className="text-xs text-zinc-400 leading-relaxed">{project.description}</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-white/[0.02] p-4 rounded-lg border border-white/[0.06] text-xs">
               <div className="space-y-2">
                 <div className="flex justify-between">
                   <span className="text-zinc-500">Source Repository</span>
-                  <span className="font-mono text-zinc-300 flex items-center gap-1"><Github size={12} className="text-zinc-600" />{project.repoOwner}/{project.repoName}</span>
+                  <span className="font-mono text-zinc-300 flex items-center gap-1"><SiGithub size={12} className="text-zinc-600" />{project.repoOwner}/{project.repoName}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-zinc-500">Production Branch</span>
@@ -202,7 +199,7 @@ export const ProjectDetails: React.FC = () => {
             </div>
             <div className="flex flex-wrap gap-3 border-t border-white/[0.06] pt-4">
               <button onClick={() => navigateTo('rollback-recovery', { projectId: project.id })}
-                className="bg-white text-black hover:bg-zinc-200 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5">
+                className="portal-primary font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5">
                 <RefreshCw size={14} />Initiate Rollback Recovery
               </button>
               {project.status === 'failed' && (
@@ -215,7 +212,7 @@ export const ProjectDetails: React.FC = () => {
           </div>
 
           {/* Incidents panel */}
-          <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5 space-y-4">
+          <div className="portal-panel p-5 space-y-4">
             <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">Incident Alerts</h4>
             {projectIncidents.length === 0 ? (
               <div className="p-4 bg-white/[0.02] border border-white/[0.06] rounded-lg text-center">
@@ -247,7 +244,7 @@ export const ProjectDetails: React.FC = () => {
 
       {/* ── DEPLOYMENTS TAB ── */}
       {activeTab === 'deployments' && (
-        <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
+        <div className="portal-panel p-5">
           <div className="flex justify-between items-center mb-4">
             <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider flex items-center gap-1.5">
               <History size={14} className="text-zinc-500" />Deployment History
@@ -291,7 +288,7 @@ export const ProjectDetails: React.FC = () => {
 
       {/* ── MONITORING TAB ── */}
       {activeTab === 'monitoring' && (
-        <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
+        <div className="portal-panel p-5">
           <div className="flex justify-between items-center mb-4">
             <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">Active Alerts</h4>
             <div className="flex items-center gap-3">
@@ -317,7 +314,7 @@ export const ProjectDetails: React.FC = () => {
                 <div key={alert.id} onClick={() => navigateTo('monitoring')}
                   className="flex items-start gap-3 p-3 bg-white/[0.02] border border-white/[0.06] rounded-lg hover:bg-white/[0.03] cursor-pointer transition-all">
                   <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold font-mono border shrink-0 ${sourceBadge(alert.source)}`}>
-                    {sourceLabel(alert.source)}
+                    <SourceIcon source={alert.source} />
                   </span>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-0.5">
@@ -343,7 +340,7 @@ export const ProjectDetails: React.FC = () => {
 
       {/* ── ERRORS TAB ── */}
       {activeTab === 'errors' && (
-        <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
+        <div className="portal-panel p-5">
           <div className="flex justify-between items-center mb-4">
             <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">
               Unresolved Sentry Issues
@@ -369,7 +366,7 @@ export const ProjectDetails: React.FC = () => {
                 return (
                   <div key={issue.id} className="bg-white/[0.02] border border-white/[0.06] rounded-lg overflow-hidden">
                     <div className="flex items-center gap-3 p-3">
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold font-mono border bg-violet-500/10 text-violet-400 border-violet-500/20 shrink-0">SN</span>
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold font-mono border bg-violet-500/10 text-violet-400 border-violet-500/20 shrink-0"><SiSentry size={14} aria-label="Sentry" /></span>
                       <span className={`text-[9px] font-mono font-semibold uppercase px-1.5 py-0.5 rounded border shrink-0 ${levelPill(issue.level)}`}>{issue.level}</span>
                       <span className="flex-1 text-xs text-zinc-300 font-medium truncate">{issue.title}</span>
                       <span className="text-[10px] text-zinc-500 font-mono shrink-0">{issue.count}×</span>
@@ -409,20 +406,20 @@ export const ProjectDetails: React.FC = () => {
       {activeTab === 'infrastructure' && (
         <div className="space-y-4">
           <RepoHealthPanel projectId={project.id} />
-          <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-8 text-center">
+          <div className="portal-panel p-8 text-center">
             <GitMerge size={24} className="text-zinc-600 mx-auto mb-3" />
             <p className="text-xs font-semibold text-zinc-300">No GitOps status yet</p>
             <p className="text-[11px] text-zinc-500 mt-1 max-w-sm mx-auto">
               Connect the ArgoCD plugin to stream application sync and health status here.
             </p>
             <button onClick={() => navigateTo('integrations')}
-              className="mt-4 bg-white text-black hover:bg-zinc-200 font-medium py-2 px-4 rounded-lg text-xs transition-all">
+              className="mt-4 portal-primary font-medium py-2 px-4 rounded-lg text-xs transition-all">
               Configure Integrations
             </button>
           </div>
           <div className="flex gap-3">
             <button onClick={() => navigateTo('rollback-recovery', { projectId: project.id })}
-              className="bg-dark-800 text-zinc-300 border border-white/[0.06] hover:bg-dark-700 font-medium py-2 px-4 rounded-lg text-xs transition-all">
+              className="portal-secondary hover:bg-dark-700 font-medium py-2 px-4 rounded-lg text-xs transition-all">
               View Rollback History
             </button>
           </div>
@@ -431,7 +428,7 @@ export const ProjectDetails: React.FC = () => {
 
       {/* ── TEAM TAB ── */}
       {activeTab === 'team' && (
-        <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
+        <div className="portal-panel p-5">
           <div className="flex justify-between items-center mb-4">
             <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">
               Team Members
@@ -439,7 +436,7 @@ export const ProjectDetails: React.FC = () => {
             </h4>
             {user?.role === 'admin' && (
               <button onClick={() => setShowInviteModal(true)}
-                className="bg-white text-black hover:bg-zinc-200 font-medium py-1.5 px-3 rounded text-xs flex items-center gap-1.5">
+                className="portal-primary font-medium py-1.5 px-3 rounded text-xs flex items-center gap-1.5">
                 <Plus size={12} />Invite Member
               </button>
             )}
@@ -556,7 +553,7 @@ export const ProjectDetails: React.FC = () => {
                   setInviteEmail('');
                   setInviteRole('developer');
                 }}
-                className="px-3 py-1.5 bg-white text-black hover:bg-zinc-200 rounded text-xs font-medium">
+                className="px-3 py-1.5 portal-primary rounded text-xs font-medium">
                 Send Invite
               </button>
             </div>

@@ -230,7 +230,7 @@ function RollbackModal({ deployment, onClose }: {
             <div className="flex gap-2">
               <button
                 onClick={() => { onClose(); navigateTo('rollback-recovery'); }}
-                className="flex-1 bg-white text-black hover:bg-zinc-200 font-medium py-2 rounded-lg text-xs flex items-center justify-center gap-1.5"
+                className="flex-1 portal-primary font-medium py-2 rounded-lg text-xs flex items-center justify-center gap-1.5"
               >
                 Open Recovery Center <ArrowRight size={13} />
               </button>
@@ -496,10 +496,10 @@ function BuildRow({ deployment, activeRollbacks, expanded, onToggle, onRollback,
   );
 
   return (
-    <div className={`bg-white/[0.03] border rounded-xl overflow-hidden transition-all ${
+    <div className={`portal-panel overflow-hidden transition-all ${
       expanded ? 'border-white/15' : 'border-white/[0.06] hover:border-white/15'
     }`}>
-      <div onClick={onToggle} className="p-4 flex items-center gap-4 cursor-pointer">
+      <div onClick={onToggle} className="pipeline-row p-4 flex items-center gap-4 cursor-pointer">
         {/* Status glyph */}
         <div className={`w-10 h-10 rounded-full border flex items-center justify-center shrink-0 ${STATUS_META[deployment.status].iconBox}`}>
           <StatusGlyph status={deployment.status} size={18} />
@@ -527,7 +527,7 @@ function BuildRow({ deployment, activeRollbacks, expanded, onToggle, onRollback,
             <span className="text-zinc-700 mx-1.5">›</span>
             {deployment.commitMessage}
           </div>
-          <div className="flex items-center gap-3 mt-1.5 text-[10px] text-zinc-500">
+          <div className="flex flex-wrap items-center gap-3 mt-1.5 text-[10px] text-zinc-500">
             <span className="flex items-center gap-1.5">
               {deployment.authorAvatar ? (
                 <img src={deployment.authorAvatar} alt="" className="w-4 h-4 rounded-full border border-white/10" />
@@ -812,7 +812,7 @@ export const PipelineCenter: React.FC = () => {
       )}
 
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="portal-heading">
         <div>
           <h3 className="text-sm font-semibold text-white tracking-wide flex items-center gap-2">
             <Layers size={15} className="text-blue-400" /> Pipeline Center
@@ -826,7 +826,7 @@ export const PipelineCenter: React.FC = () => {
           <button
             onClick={handleRefresh}
             disabled={busy.refresh}
-            className="px-3.5 py-2 rounded-lg border border-white/[0.08] hover:bg-white/[0.04] text-zinc-200 text-xs font-medium transition-all flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-lg portal-secondary text-xs font-medium transition-all flex items-center gap-1.5"
           >
             <RefreshCw size={13} className={busy.refresh ? 'animate-spin' : ''} />
             Refresh
@@ -836,7 +836,7 @@ export const PipelineCenter: React.FC = () => {
           <div className="relative" ref={dropdownRef}>
             <button
               onClick={() => { if (projects.length === 0) showToast('error', 'Register a service first to dispatch builds.'); else setNewBuildOpen(o => !o); }}
-              className="bg-white text-black hover:bg-zinc-200 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5"
+              className="portal-primary font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5"
             >
               <Plus size={13} /> New Build <ChevronDown size={12} />
             </button>
@@ -867,20 +867,20 @@ export const PipelineCenter: React.FC = () => {
       </div>
 
       {/* Metrics */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
+      <div className="pipeline-metrics grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
         {metrics.map((m, i) => {
           const Icon = m.icon;
           return (
             <div
               key={m.label}
-              className="group bg-white/[0.03] border border-white/[0.06] rounded-xl p-4"
+              className="group portal-panel p-4"
               style={{ animationDelay: `${i * 40}ms` }}
             >
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">{m.label}</span>
+              <div className="flex flex-col-reverse items-start gap-2 mb-1">
+                <span className="text-xs text-zinc-200">{m.label}</span>
                 <Icon size={14} className={`${m.color}${m.pulse ? ' animate-pulse' : ''}`} />
               </div>
-              <div className="text-xl font-bold font-mono text-white">{m.value}</div>
+              <div className="text-xl font-semibold text-white">{m.value}</div>
             </div>
           );
         })}
@@ -889,8 +889,8 @@ export const PipelineCenter: React.FC = () => {
       {/* Trend + Queue */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {/* Trend chart */}
-        <div className="xl:col-span-2 bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
-          <div className="flex items-center justify-between mb-4">
+        <div className="xl:col-span-2 portal-panel p-5">
+          <div className="flex flex-wrap gap-3 items-center justify-between mb-4">
             <div className="flex items-center gap-2">
               <div className="w-6 h-6 rounded-md bg-white/[0.04] border border-white/[0.06] flex items-center justify-center text-zinc-400">
                 <TrendingUp size={13} />
@@ -910,7 +910,7 @@ export const PipelineCenter: React.FC = () => {
                   {TREND_RANGES.find(r => r.days === trendRange)?.label}
                   <ChevronDown size={10} />
                 </button>
-                <div id="trend-range-menu" className="hidden absolute right-0 top-full mt-1 bg-[#1a1a24] border border-white/[0.08] rounded-lg shadow-xl z-50 py-1 min-w-[100px]">
+                <div id="trend-range-menu" className="hidden absolute left-0 sm:left-auto sm:right-0 top-full mt-1 bg-[#1a1a24] border border-white/[0.08] rounded-lg shadow-xl z-50 py-1 min-w-[100px]">
                   {TREND_RANGES.map(r => (
                     <button
                       key={r.days}
@@ -933,12 +933,12 @@ export const PipelineCenter: React.FC = () => {
           <div className="h-48">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={trend} margin={{ top: 5, right: 5, left: -25, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
-                <XAxis dataKey="label" stroke="#52525b" fontSize={10} tickLine={false} interval={1} />
-                <YAxis stroke="#52525b" fontSize={10} tickLine={false} allowDecimals={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--stroke)" vertical={false} />
+                <XAxis dataKey="label" stroke="var(--dim)" fontSize={11} tickLine={false} interval={1} />
+                <YAxis stroke="var(--dim)" fontSize={11} tickLine={false} allowDecimals={false} />
                 <Tooltip
-                  contentStyle={{ backgroundColor: '#0a0a0a', borderColor: '#27272a', borderRadius: '8px' }}
-                  labelStyle={{ color: '#f4f4f5', fontSize: '11px' }}
+                  contentStyle={{ backgroundColor: 'var(--panel)', borderColor: 'var(--stroke)', borderRadius: '8px' }}
+                  labelStyle={{ color: 'var(--ink)', fontSize: '11px' }}
                   itemStyle={{ color: '#a1a1aa', fontSize: '11px' }}
                   cursor={{ fill: 'rgba(255,255,255,0.03)' }}
                 />
@@ -950,7 +950,7 @@ export const PipelineCenter: React.FC = () => {
         </div>
 
         {/* Queue & Executors */}
-        <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
+        <div className="portal-panel p-5">
           <SectionTitle icon={Clock3} title="Queue & Executors" sub={`${running.length} active`} />
 
           <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-2">Build Queue</div>
@@ -1009,7 +1009,7 @@ export const PipelineCenter: React.FC = () => {
       </div>
 
       {/* Build history */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
+      <div className="portal-panel p-5">
         <SectionTitle
           icon={Terminal}
           title="Build History"
@@ -1083,7 +1083,7 @@ export const PipelineCenter: React.FC = () => {
       </div>
 
       {/* Service insights */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
+      <div className="portal-panel p-5">
         <SectionTitle
           icon={Activity}
           title="Service Insights"

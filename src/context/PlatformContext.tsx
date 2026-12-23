@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { api, isApiAvailable, ensureValidSession } from '../services/api';
+import { invalidateReads } from '../services/readCache';
+import { WS_BASE } from '../services/endpoints';
 import type { 
   Project, Deployment, Incident, RollbackOperation, Notification, AuditLog, User,
   DeploymentStatus, IncidentStatus, IncidentSeverity, ProviderType, EnvironmentType,
@@ -7,7 +9,7 @@ import type {
   IncidentFeedback
 } from '../types/platform';
 import {
-  pluginDefinitions
+  aiExplanations, pluginDefinitions
 } from '../data/seedData';
 import { avatarDataUri } from '../lib/avatar';
 
@@ -30,6 +32,16 @@ function storageRemove(key: string): void {
     if (typeof window === 'undefined' || !window.localStorage) return;
     window.localStorage.removeItem(key);
   } catch { /* ignore */ }
+}
+
+/** Best-effort decode of the JWT subject (Supabase user id). */
+function jwtSubject(token: string): string {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return String(payload.sub || payload.user_id || '');
+  } catch {
+    return '';
+  }
 }
 
 export type PageType = 
@@ -144,7 +156,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Helper: in API mode, always start empty (no seed data)
   // API mode includes both direct (VITE_API_URL) and proxy (VITE_USE_API) modes.
   const isApiMode = Boolean(import.meta.env.VITE_API_URL || import.meta.env.VITE_USE_API);
-  const hasJwt = Boolean(storageGet('idp_jwt'));
 
   // Load initial states from localStorage (backend is the source of truth).
   const [user, setUser] = useState<User | null>(() => {
@@ -323,6 +334,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const me = await api.auth.me().catch((err: unknown) => {
             const status = (err as Error & { status?: number })?.status;
             if (status === 401 && !cancelled) {
+              invalidateReads();
               storageRemove('idp_jwt');
               storageRemove('idp_refresh_token');
               storageRemove('idp_user');
@@ -602,20 +614,27 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   });
 
   // Refresh live data from API
-  const refreshData = async () => {
+  const currentUserId = useRef(user?.id);
+  const refreshVersion = useRef(0);
+  useEffect(() => {
+    currentUserId.current = user?.id;
+    return () => { currentUserId.current = undefined; };
+  }, [user?.id]);
+
+  const refreshData = async (fresh = true) => {
     if (!isApiAvailable() || !user) return;
+    const version = ++refreshVersion.current;
+    const current = () => currentUserId.current === user.id && version === refreshVersion.current;
+    // A slow plugin provider shouldn't delay every other panel.
+    const dashboard = api.dashboard.load(fresh);
+    const plugins = api.plugins.list().then(rows => {
+      if (current()) setPluginInstallations((rows as Record<string, unknown>[]).map(mapRemotePlugin));
+    }).catch(() => undefined);
     try {
-      const [remoteProjects, remoteIncidents, remoteNotifications, remoteDeployments, remoteAlerts, remotePlugins, remoteAudit, remoteTeam, remoteSecurity] = await Promise.all([
-        api.projects.list().catch(() => null),
-        api.incidents.list().catch(() => null),
-        api.notifications.list().catch(() => null),
-        api.deployments.list().catch(() => null),
-        api.monitoring.getAlerts().catch(() => null),
-        api.plugins.list().catch(() => null),
-        api.audit.list(50).catch(() => null),
-        api.team.list().catch(() => null),
-        api.security.list().catch(() => null),
-      ]);
+      const { projects: remoteProjects, incidents: remoteIncidents, notifications: remoteNotifications,
+        deployments: remoteDeployments, alerts: remoteAlerts, audit: remoteAudit, team: remoteTeam,
+        security: remoteSecurity } = await dashboard;
+      if (!current()) return;
 
       let projectMap = new Map<string, string>();
       if (remoteProjects) {
@@ -651,11 +670,12 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ...mapRemoteAlert(r),
         projectName: projectMap.get(r.project_id as string) || (r.project_name as string) || '',
       })));
-      if (remotePlugins) setPluginInstallations((remotePlugins as Record<string, unknown>[]).map(mapRemotePlugin));
       if (remoteAudit) setAuditLogs((remoteAudit as Record<string, unknown>[]).map(mapRemoteAuditLog));
       if (remoteTeam) setTeamMembers((remoteTeam as Record<string, unknown>[]).map(mapRemoteTeamMember));
     } catch (err) {
       console.warn('[PlatformContext] refreshData error:', err);
+    } finally {
+      await plugins;
     }
   };
 
@@ -664,6 +684,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!isApiAvailable() || !user) return;
     try {
       const invites = await api.team.getPendingInvites();
+      if (currentUserId.current !== user.id) return;
       // Map backend shape to TeamMember
       const mapped: TeamMember[] = (invites as Record<string, unknown>[]).map(r => ({
         id: r.id as string,
@@ -703,12 +724,12 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // Defer initial load by one tick so the dashboard shell renders first,
     // giving the user immediate visual feedback before data arrives.
     const initialLoad = setTimeout(() => {
-      refreshData();
+      void refreshData(false);
       refreshPendingInvites(); // load invite banner immediately after login
     }, 0);
 
     // Poll every 30s (was 10s — 3x less load on the backend)
-    const interval = setInterval(refreshData, 30_000);
+    const interval = setInterval(() => void refreshData(), 30_000);
     // Poll pending invites every 60s so a new invite from another admin appears promptly
     const inviteInterval = setInterval(refreshPendingInvites, 60_000);
     return () => {
@@ -766,32 +787,30 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setCurrentPage(page);
   };
 
-  // WebSocket connection helper with exponential backoff
-  const connectWebSocket = (userId: string) => {
-    const wsUrl = import.meta.env.VITE_WS_URL;
-    if (!wsUrl) return;
-
-    // Close any existing socket first so a re-login never leaves two live
-    // connections open (also prevents stale onclose reconnecting the old user).
-    if (wsRef.current && wsRef.current.readyState < WebSocket.CLOSING) {
-      wsRef.current.onclose = null;
-      wsRef.current.close();
-      wsRef.current = null;
-    }
-
-    // Clear any pending reconnect timer
+  const disconnectWebSocket = () => {
     if (wsReconnectTimeoutRef.current) {
       clearTimeout(wsReconnectTimeoutRef.current);
       wsReconnectTimeoutRef.current = null;
     }
+    if (wsRef.current) {
+      wsRef.current.onclose = null;
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+  };
 
-    const ws = new WebSocket(`${wsUrl}/ws/${userId}?token=${encodeURIComponent(storageGet('idp_jwt') || '')}`);
+  const connectWebSocket = (userId: string) => {
+    const token = storageGet('idp_jwt');
+    if (!WS_BASE || !token) return;
+    disconnectWebSocket();
+    const ws = new WebSocket(`${WS_BASE}/ws/${encodeURIComponent(userId)}?token=${encodeURIComponent(token)}`);
     wsRef.current = ws;
 
     ws.onmessage = (event) => {
       try {
         const msg = JSON.parse(event.data) as { type?: string; event_type?: string; data: Record<string, unknown> };
         const eventType = (msg.event_type || msg.type) ?? '';
+        if (eventType && eventType !== 'pong') invalidateReads();
         switch (eventType) {
           case 'deployment.status_changed': {
             const d = msg.data;
@@ -894,10 +913,19 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   };
 
+  // Restored sessions and fresh logins share one connection and cleanup path.
+  useEffect(() => {
+    if (!isApiMode || !user?.id || !WS_BASE) return;
+    wsReconnectDelayRef.current = 1000;
+    connectWebSocket(user.id);
+    return disconnectWebSocket;
+  }, [isApiMode, user?.id]);
+
   // Auth Operations
   const loginUser = async (email: string, passwordOrProvider?: string) => {
     const isGitHub = passwordOrProvider === 'GitHub';
     const isGitHubOAuth = passwordOrProvider === 'GitHubOAuth';
+    const isChatGPTOAuth = passwordOrProvider === 'ChatGPTOAuth';
     const isGoogle = passwordOrProvider === 'Google';
 
     if (!isApiAvailable()) {
@@ -908,6 +936,46 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       try {
         if (isGoogle) {
           alert('Google login is not configured yet. Please use email/password or GitHub.');
+          return;
+        }
+
+        // ── ChatGPT OAuth callback — real user id from backend ──
+        if (isChatGPTOAuth) {
+          // Format: __oauth__<jwt>__<email>__<name>__<avatar>__<id>__
+          const parts = email.split('__');
+          const jwt = parts[2] || '';
+          const cgEmail = parts[3] || '';
+          const cgName = parts[4] || 'Developer';
+          const cgAvatar = parts[5] || '';
+          const cgId = parts[6] || jwtSubject(jwt);
+
+          if (!jwt) {
+            alert('ChatGPT OAuth failed — no token received. Please try again.');
+            return;
+          }
+
+          const oauthUser: User = {
+            id: cgId || 'cg_oauth',
+            name: cgName,
+            email: cgEmail,
+            avatarUrl: cgAvatar || avatarDataUri(cgName),
+            role: 'admin',
+            connectedGithub: '',
+            connectedVercel: false,
+            connectedNetlify: false,
+          };
+
+          storageSet('idp_jwt', jwt);
+          setUser(oauthUser);
+
+          setAuditLogs(prev => [{
+            id: 'a_' + Math.random().toString(36).substr(2, 9),
+            userId: oauthUser.id, userName: oauthUser.name,
+            action: 'USER_LOGIN',
+            details: 'Signed in via ChatGPT OAuth. ChatGPT plan connected for AI features.',
+            createdAt: new Date().toISOString()
+          }, ...prev]);
+          setCurrentPage('dashboard');
           return;
         }
 
@@ -928,7 +996,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
 
           const oauthUser: User = {
-            id: 'gh_oauth_' + ghUsername,
+            id: jwtSubject(jwt) || 'gh_oauth_' + ghUsername,
             name: ghName,
             email: ghEmail,
             avatarUrl: ghAvatar || avatarDataUri(ghName),
@@ -948,10 +1016,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             details: 'Signed in via GitHub OAuth. GitHub integration auto-configured.',
             createdAt: new Date().toISOString()
           }, ...prev]);
-          connectWebSocket(oauthUser.id);
           setCurrentPage('dashboard');
-          // Load API data in background — repos will appear after refreshData()
-          setTimeout(() => refreshData(), 300);
           return;
         }
 
@@ -1010,7 +1075,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             details: 'Signed in via GitHub PAT. GitHub integration auto-configured.',
             createdAt: new Date().toISOString()
           }, ...prev]);
-          connectWebSocket(apiUser.id);
           setCurrentPage('dashboard');
           return;
         }
@@ -1049,7 +1113,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           action: 'USER_LOGIN', details: 'Signed in via Email.',
           createdAt: new Date().toISOString()
         }, ...prev]);
-        connectWebSocket(apiUser.id);
         // Use setCurrentPage directly — navigateTo checks user which isn't set yet (React batching)
         setCurrentPage('dashboard');
         return;
@@ -1067,16 +1130,9 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const logoutUser = () => {
-    // Close WebSocket on logout
-    if (wsReconnectTimeoutRef.current) {
-      clearTimeout(wsReconnectTimeoutRef.current);
-      wsReconnectTimeoutRef.current = null;
-    }
-    if (wsRef.current) {
-      wsRef.current.onclose = null; // prevent reconnect
-      wsRef.current.close();
-      wsRef.current = null;
-    }
+    disconnectWebSocket();
+    invalidateReads();
+    refreshVersion.current++;
 
     // Clear JWT
     storageRemove('idp_jwt');
@@ -2004,7 +2060,11 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const rec = res as Record<string, unknown>;
           setPluginInstallations(prev => prev.map(p => p.id === tempId ? { ...p, id: rec.id as string } : p));
         }
-      }).catch(err => console.error('[plugins] Create failed:', err));
+      }).catch(err => {
+        console.error('[plugins] Create failed:', err);
+        setPluginInstallations(prev => prev.filter(p => p.id !== tempId));
+        alert('Failed to install plugin on the server. Please try again.');
+      });
     }
 
     const newAudit: AuditLog = {
@@ -2035,7 +2095,11 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setPluginInstallations(prev => prev.filter(p => p.id !== installationId));
 
     if (isApiAvailable()) {
-      api.plugins.remove(installationId).catch(err => console.error('[plugins] Remove failed:', err));
+      api.plugins.remove(installationId).catch(err => {
+        console.error('[plugins] Remove failed:', err);
+        alert('Failed to remove plugin on the server. Please try again.');
+        refreshData();
+      });
     }
 
     const newAudit: AuditLog = {
@@ -2100,6 +2164,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         await refreshData();
       } catch (err) {
         console.error('[plugins] Failed to persist config to backend:', err);
+        await refreshData();
+        throw err;
       }
     }
 

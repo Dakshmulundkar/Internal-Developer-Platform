@@ -155,9 +155,9 @@ export const AIAssistant: React.FC = () => {
   ];
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 h-[calc(100vh-140px)] items-stretch">
+    <div className="assistant-layout">
       {/* Context Selection Panel */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4 space-y-4 lg:col-span-1 flex flex-col justify-between">
+      <div className="portal-panel p-4 space-y-4 assistant-scope flex flex-col justify-between">
         <div className="space-y-4">
           <div className="flex items-center gap-2 border-b border-white/[0.06] pb-2.5">
             <Cpu size={16} className="text-zinc-500" />
@@ -223,7 +223,7 @@ export const AIAssistant: React.FC = () => {
       </div>
 
       {/* Main Chat Interface */}
-      <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl lg:col-span-3 flex flex-col overflow-hidden h-full">
+      <div className="portal-panel assistant-thread flex flex-col overflow-hidden">
         {/* Chat Header */}
         <div className="bg-white/[0.02] border-b border-white/[0.06] px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs">
@@ -311,7 +311,7 @@ export const AIAssistant: React.FC = () => {
               key={idx}
               type="button"
               onClick={(e) => handleSendMessage(e, q)}
-              className="bg-white/[0.03] hover:bg-white/5 text-[10px] text-zinc-500 hover:text-zinc-300 border border-white/[0.06] rounded-full px-3 py-1 font-mono transition-all flex items-center gap-1"
+              className="bg-white/[0.03] hover:bg-white/5 text-[10px] text-zinc-500 hover:text-zinc-300 border border-white/[0.06] rounded-lg px-3 py-1.5 transition-all flex items-center gap-1"
             >
               <HelpCircle size={10} />
               {q}
@@ -330,7 +330,7 @@ export const AIAssistant: React.FC = () => {
           />
           <button
             type="submit"
-            className="bg-white text-black hover:bg-zinc-200 font-medium p-2.5 rounded-lg transition-all"
+            className="portal-primary font-medium p-2.5 rounded-lg transition-all"
           >
             <Send size={14} />
           </button>

@@ -1,15 +1,17 @@
+import { SiGithub, SiOpenai } from 'react-icons/si';
 import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { isApiAvailable } from '../services/api';
 import {
-  Github, Shield, Bell, User, CheckCircle, RefreshCw, Puzzle,
+  Shield, Bell, User, CheckCircle, RefreshCw, Puzzle,
   AlertCircle, ExternalLink, X, Users, Mail, Search, ArrowLeft,
   Moon, Palette, KeyRound, Eye, Lock, Save, Sun, Monitor
 } from 'lucide-react';
 import type { ProjectRole } from '../types/platform';
 import { GitHubAutoFixCard } from '../components/settings/GitHubAutoFixCard';
+import { ChatGPTLocalCard } from '../components/settings/ChatGPTLocalCard';
 
-type CardId = 'providers' | 'plugins' | 'notifications' | 'security-webhook' | 'user-profile' | 'team' | 'appearance' | 'account' | 'security' | 'credentials' | 'preferences';
+type CardId = 'ai' | 'providers' | 'plugins' | 'notifications' | 'security-webhook' | 'user-profile' | 'team' | 'appearance' | 'account' | 'security' | 'credentials' | 'preferences';
 
 export const Settings: React.FC = () => {
   const { user, updateUserConnections, pluginInstallations, navigateTo, teamMembers, addTeamMember, removeTeamMember, updateTeamMemberRole, projects, activeSettingsCard, theme, setTheme } = usePlatform();
@@ -36,9 +38,24 @@ export const Settings: React.FC = () => {
   const [notifyAlerts, setNotifyAlerts] = useState(true);
   const [notifyPlugins, setNotifyPlugins] = useState(true);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Security
   const [secConfig, setSecConfig] = useState<{ configured: boolean; webhook_path: string; usage: string } | null>(null);
+  const [chatgptAvailable, setChatgptAvailable] = useState(false);
+
+  useEffect(() => {
+    if (!isApiAvailable()) return;
+    (async () => {
+      try {
+        const { api } = await import('../services/api');
+        await api.chatgpt.status();
+        setChatgptAvailable(true);
+      } catch {
+        setChatgptAvailable(false);
+      }
+    })();
+  }, []);
 
   useEffect(() => {
     if (isApiAvailable()) {
@@ -67,12 +84,15 @@ export const Settings: React.FC = () => {
   }, []);
 
   const handleSaveProviders = () => {
+    // Provider connections are not persisted by the backend; demo mode only.
+    if (isApiAvailable()) return;
     updateUserConnections({ github: gitUser || undefined, vercel: connectVcl, netlify: connectNfl });
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 3000);
   };
 
   const handleSaveNotifications = async () => {
+    setSaveError(null);
     if (isApiAvailable()) {
       try {
         const { api } = await import('../services/api');
@@ -88,6 +108,8 @@ export const Settings: React.FC = () => {
         });
       } catch (err) {
         console.error('[Settings] Failed to save notification prefs:', err);
+        setSaveError('Failed to save notification preferences.');
+        return;
       }
     }
     setSaveSuccess(true);
@@ -103,9 +125,15 @@ export const Settings: React.FC = () => {
   };
 
   const systemCards: Array<{ id: CardId; icon: React.ReactNode; title: string; desc: string; badge?: string; badgeColor?: string }> = [
+    ...(chatgptAvailable ? [{
+      id: 'ai' as CardId,
+      icon: <SiOpenai size={21} />,
+      title: 'AI Connection',
+      desc: 'Connect your own ChatGPT plan for AI analysis and Repo Auto-Fix. Tokens stay on this machine.',
+    }] : []),
     {
       id: 'providers',
-      icon: <Github size={20} className="text-zinc-300" />,
+      icon: <SiGithub size={20} className="text-zinc-300" />,
       title: 'Deployment Providers',
       desc: 'Configure GitHub username, personal access token, and connect Vercel or Netlify for deployment status tracking.',
     },
@@ -183,41 +211,55 @@ export const Settings: React.FC = () => {
 
   const renderDetail = () => {
     switch (activeCard) {
+      case 'ai':
+        return <ChatGPTLocalCard />;
+
       case 'providers':
         return (
           <div className="space-y-5">
-            <div>
-              <label className="block text-[11px] font-semibold text-zinc-400 mb-1.5">GitHub Username</label>
-              <div className="relative">
-                <Github className="absolute left-3 top-2.5 text-zinc-600" size={14} />
-                <input type="text" value={gitUser} onChange={e => setGitUser(e.target.value)}
-                  placeholder="github-username"
-                  className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md py-2.5 pl-9 pr-3 text-xs font-mono" />
+            {!isApiAvailable() && (
+              <div>
+                <label className="block text-[11px] font-semibold text-zinc-400 mb-1.5">GitHub Username</label>
+                <div className="relative">
+                  <SiGithub className="absolute left-3 top-2.5 text-zinc-600" size={14} />
+                  <input type="text" value={gitUser} onChange={e => setGitUser(e.target.value)}
+                    placeholder="github-username"
+                    className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md py-2.5 pl-9 pr-3 text-xs font-mono" />
+                </div>
               </div>
-            </div>
+            )}
             <div className="pt-2 mt-2 border-t border-white/[0.06]">
               <div className="text-[11px] font-semibold text-zinc-400 mb-3 mt-3 uppercase tracking-wider">
                 GitHub Personal Access Token <span className="normal-case font-normal text-zinc-600">(for Repo Auto-Fix)</span>
               </div>
               <GitHubAutoFixCard />
             </div>
-            {[
-              { label: 'Vercel API Integration', desc: 'Query deployment statuses and redirect routing rules.', checked: connectVcl, onChange: setConnectVcl },
-              { label: 'Netlify Webhook Sync', desc: 'Read build stage logs and initiate edge rollbacks.', checked: connectNfl, onChange: setConnectNfl },
-            ].map(item => (
-              <div key={item.label} className="flex items-center justify-between p-4 bg-white/[0.02] rounded-xl border border-white/[0.06]">
-                <div>
-                  <span className="font-semibold text-zinc-200 block text-xs">{item.label}</span>
-                  <p className="text-[11px] text-zinc-500 mt-1">{item.desc}</p>
-                </div>
-                <input type="checkbox" checked={item.checked} onChange={e => item.onChange(e.target.checked)}
-                  className="w-4 h-4 bg-black/30 border-white/[0.06] rounded" />
+            {isApiAvailable() ? (
+              <div className="p-4 portal-panel text-[11px] text-zinc-500 flex gap-2.5">
+                <Shield size={15} className="shrink-0 text-zinc-600 mt-0.5" />
+                <span>Vercel and Netlify connections are configured per project through Plugins → Integrations. Use the GitHub token above to enable Repo Auto-Fix.</span>
               </div>
-            ))}
-            <button onClick={handleSaveProviders}
-              className="bg-white text-black hover:bg-zinc-200 font-medium py-2 px-5 rounded-lg text-xs transition-all">
-              Save Providers
-            </button>
+            ) : (
+              <>
+                {[
+                  { label: 'Vercel API Integration', desc: 'Query deployment statuses and redirect routing rules.', checked: connectVcl, onChange: setConnectVcl },
+                  { label: 'Netlify Webhook Sync', desc: 'Read build stage logs and initiate edge rollbacks.', checked: connectNfl, onChange: setConnectNfl },
+                ].map(item => (
+                  <div key={item.label} className="flex items-center justify-between p-4 bg-white/[0.02] rounded-xl border border-white/[0.06]">
+                    <div>
+                      <span className="font-semibold text-zinc-200 block text-xs">{item.label}</span>
+                      <p className="text-[11px] text-zinc-500 mt-1">{item.desc}</p>
+                    </div>
+                    <input type="checkbox" checked={item.checked} onChange={e => item.onChange(e.target.checked)}
+                      className="w-4 h-4 bg-black/30 border-white/[0.06] rounded" />
+                  </div>
+                ))}
+                <button onClick={handleSaveProviders}
+                  className="portal-primary font-medium py-2 px-5 rounded-lg text-xs transition-all">
+                  Save Providers
+                </button>
+              </>
+            )}
           </div>
         );
 
@@ -238,7 +280,7 @@ export const Settings: React.FC = () => {
               </label>
             ))}
             <button onClick={handleSaveNotifications}
-              className="bg-white text-black hover:bg-zinc-200 font-medium py-2 px-5 rounded-lg text-xs transition-all">
+              className="portal-primary font-medium py-2 px-5 rounded-lg text-xs transition-all">
               Save Notifications
             </button>
           </div>
@@ -263,7 +305,7 @@ export const Settings: React.FC = () => {
                 <span className="text-[11px] font-mono text-zinc-600">CHECKING…</span>
               )}
             </div>
-            <div className="p-4 bg-white/[0.02] border border-white/[0.06] rounded-xl font-mono text-[11px] text-zinc-400">
+            <div className="p-4 portal-panel font-mono text-[11px] text-zinc-400">
               <span className="text-zinc-600 block mb-1.5 font-sans font-semibold uppercase tracking-wider text-[10px]">Webhook URL</span>
               <span className="text-rose-300">{secConfig?.webhook_path || '/webhooks/github/security/{service_id}'}</span>
             </div>
@@ -287,7 +329,7 @@ export const Settings: React.FC = () => {
                 </span>
               </div>
             </div>
-            <div className="p-4 bg-white/[0.02] border border-white/[0.06] rounded-xl text-[11px] text-zinc-500 flex gap-2.5">
+            <div className="p-4 portal-panel text-[11px] text-zinc-500 flex gap-2.5">
               <Shield size={15} className="shrink-0 text-zinc-600 mt-0.5" />
               <span>Account scopes managed by your corporate directory. Contact operations to adjust role permissions.</span>
             </div>
@@ -353,7 +395,7 @@ export const Settings: React.FC = () => {
               </div>
             </div>
             <div className="border-t border-white/[0.06] pt-4">
-              <button className="bg-white text-black hover:bg-zinc-200 font-medium py-2 px-5 rounded-lg text-xs transition-all flex items-center gap-1.5">
+              <button className="portal-primary font-medium py-2 px-5 rounded-lg text-xs transition-all flex items-center gap-1.5">
                 <Save size={14} /> Save Account
               </button>
             </div>
@@ -386,7 +428,7 @@ export const Settings: React.FC = () => {
               </button>
             </div>
             <div className="border-t border-white/[0.06] pt-4 flex gap-3">
-              <button className="bg-white text-black hover:bg-zinc-200 font-medium py-2 px-5 rounded-lg text-xs transition-all">Save</button>
+              <button className="portal-primary font-medium py-2 px-5 rounded-lg text-xs transition-all">Save</button>
               <button className="bg-white/[0.05] border border-white/[0.08] text-zinc-300 hover:bg-white/[0.08] font-medium py-2 px-5 rounded-lg text-xs transition-all">Apply</button>
             </div>
           </div>
@@ -395,16 +437,16 @@ export const Settings: React.FC = () => {
       case 'credentials':
         return (
           <div className="space-y-6">
-            <div className="bg-white/[0.02] border border-white/[0.06] rounded-xl p-8 text-center">
+            <div className="portal-panel p-8 text-center">
               <KeyRound size={32} className="text-zinc-600 mx-auto mb-3" />
               <p className="text-sm text-zinc-400 font-semibold">There are no credentials</p>
-              <button className="mt-3 bg-white text-black hover:bg-zinc-200 font-medium py-2 px-4 rounded-lg text-xs transition-all">
+              <button className="mt-3 portal-primary font-medium py-2 px-4 rounded-lg text-xs transition-all">
                 + Add Credentials
               </button>
             </div>
             <div className="border-t border-white/[0.06] pt-4">
               <p className="text-[11px] text-zinc-500 mb-3">Stores scoped to User: {user?.name}</p>
-              <div className="p-3 bg-white/[0.02] border border-white/[0.06] rounded-xl flex items-center justify-between">
+              <div className="p-3 portal-panel flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <User size={14} className="text-zinc-500" />
                   <span className="text-xs font-semibold text-blue-400">User: {user?.name}</span>
@@ -417,7 +459,7 @@ export const Settings: React.FC = () => {
                 <h4 className="text-xs font-semibold text-zinc-300 mb-3">Plugin API Keys</h4>
                 <div className="space-y-3">
                   {pluginInstallations.map(p => (
-                    <div key={p.id} className="p-3 bg-white/[0.02] border border-white/[0.06] rounded-xl">
+                    <div key={p.id} className="p-3 portal-panel">
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-xs font-semibold text-zinc-200">{p.pluginName}</span>
                         <span className={`text-[9px] font-mono ${p.status === 'connected' ? 'text-emerald-400' : 'text-zinc-500'}`}>{p.status || 'disconnected'}</span>
@@ -446,14 +488,14 @@ export const Settings: React.FC = () => {
   // Detail view
   if (activeCard) {
     return (
-      <div className="max-w-3xl mx-auto space-y-6">
+      <div className="settings-form max-w-3xl mx-auto space-y-6">
         <button onClick={() => setActiveCard(null)}
           className="flex items-center gap-2 text-sm font-semibold text-zinc-300 hover:text-white transition-colors">
           <ArrowLeft size={16} />
           Back to Settings
         </button>
         <div className="flex items-center gap-4">
-          <div className="w-10 h-10 rounded-xl bg-white/[0.05] border border-white/[0.08] flex items-center justify-center">
+          <div className="portal-icon">
             {activeCardMeta?.icon}
           </div>
           <div>
@@ -466,16 +508,21 @@ export const Settings: React.FC = () => {
             <CheckCircle size={14} />Settings saved successfully.
           </div>
         )}
-        {renderDetail()}
+        {saveError && (
+          <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-lg p-3 flex items-center gap-2">
+            <AlertCircle size={14} />{saveError}
+          </div>
+        )}
+        <div className="portal-panel p-5">{renderDetail()}</div>
       </div>
     );
   }
 
   // Grid view
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="settings-grid space-y-6">
       {/* Header row */}
-      <div className="flex items-center justify-between">
+      <div className="portal-heading">
         <div>
           <h3 className="text-lg font-bold text-white tracking-tight">Manage Settings</h3>
           <p className="text-[11px] text-zinc-500 mt-0.5">Configure your Aether IDP instance.</p>
@@ -497,12 +544,12 @@ export const Settings: React.FC = () => {
       {filteredSystem.length > 0 && (
         <div>
           <h4 className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-3">System Configuration</h4>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="portal-catalog">
             {filteredSystem.map(card => (
-              <div key={card.id} onClick={() => handleCardClick(card.id)}
-                className="group p-5 bg-white/[0.03] border border-white/[0.06] rounded-xl cursor-pointer hover:bg-white/[0.05] hover:border-white/[0.1] transition-all">
+              <button key={card.id} onClick={() => handleCardClick(card.id)}
+                className="portal-panel settings-option group">
                 <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-white/[0.05] border border-white/[0.08] flex items-center justify-center shrink-0 group-hover:bg-white/[0.08] transition-all">
+                  <div className="portal-icon">
                     {card.icon}
                   </div>
                   <div className="min-w-0">
@@ -515,7 +562,7 @@ export const Settings: React.FC = () => {
                     <p className="text-[11px] text-zinc-500 mt-1 leading-relaxed">{card.desc}</p>
                   </div>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </div>
@@ -525,12 +572,12 @@ export const Settings: React.FC = () => {
       {filteredSecurity.length > 0 && (
         <div>
           <h4 className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-3">Security</h4>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="portal-catalog">
             {filteredSecurity.map(card => (
-              <div key={card.id} onClick={() => handleCardClick(card.id)}
-                className="group p-5 bg-white/[0.03] border border-white/[0.06] rounded-xl cursor-pointer hover:bg-white/[0.05] hover:border-white/[0.1] transition-all">
+              <button key={card.id} onClick={() => handleCardClick(card.id)}
+                className="portal-panel settings-option group">
                 <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-white/[0.05] border border-white/[0.08] flex items-center justify-center shrink-0 group-hover:bg-white/[0.08] transition-all">
+                  <div className="portal-icon">
                     {card.icon}
                   </div>
                   <div className="min-w-0">
@@ -538,7 +585,7 @@ export const Settings: React.FC = () => {
                     <p className="text-[11px] text-zinc-500 mt-1 leading-relaxed">{card.desc}</p>
                   </div>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </div>
@@ -600,7 +647,7 @@ function PreferencesCard() {
     <div className="space-y-4">
       <p className="text-[11px] text-zinc-500">Choose which pages and content sections are visible in your workspace.</p>
       {ALL_PAGES.map(page => (
-        <div key={page.id} className="bg-white/[0.02] border border-white/[0.06] rounded-xl overflow-hidden">
+        <div key={page.id} className="portal-panel overflow-hidden">
           <div className="flex items-center justify-between p-3">
             <div className="flex items-center gap-3">
               <input type="checkbox" checked={enabledPages[page.id]} onChange={() => togglePage(page.id)}
@@ -628,7 +675,7 @@ function PreferencesCard() {
           )}
         </div>
       ))}
-      <button className="bg-white text-black hover:bg-zinc-200 font-medium py-2 px-5 rounded-lg text-xs transition-all flex items-center gap-1.5">
+      <button className="portal-primary font-medium py-2 px-5 rounded-lg text-xs transition-all flex items-center gap-1.5">
         <Save size={14} /> Save Preferences
       </button>
     </div>
@@ -841,9 +888,9 @@ const TeamSection: React.FC<TeamSectionProps> = ({
 
                 <div className="flex justify-end gap-3 pt-2 border-t border-white/[0.06]">
                   <button type="button" onClick={() => { setShowInviteModal(false); setInviteEmail(''); setInviteRole('developer'); setInviteError(''); }}
-                    className="px-3 py-1.5 rounded bg-dark-800 hover:bg-dark-700 border border-white/[0.06] text-zinc-300 text-xs font-medium">Cancel</button>
+                    className="px-3 py-1.5 rounded portal-secondary text-zinc-300 text-xs font-medium">Cancel</button>
                   <button type="button" onClick={handleInvite} disabled={inviteSending}
-                    className="px-3 py-1.5 rounded bg-white text-black hover:bg-zinc-200 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5">
+                    className="px-3 py-1.5 rounded portal-primary text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5">
                     {inviteSending
                       ? <><span className="w-3 h-3 rounded-full border border-black border-t-transparent animate-spin" /> Sending…</>
                       : <>Send Invite</>}
