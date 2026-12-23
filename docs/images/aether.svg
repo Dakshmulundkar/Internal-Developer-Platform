@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 176" width="1080" height="176" role="img" aria-labelledby="name">
+  <title id="name">Aether IDP</title>
+  <defs>
+    <radialGradient id="surface" cx=".5" cy=".5" r=".62">
+      <stop stop-color="#262536"/>
+      <stop offset="1" stop-color="#111116"/>
+    </radialGradient>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="9" cy="7" r=".8" fill="#aba9cc" opacity=".22"/>
+    </pattern>
+    <linearGradient id="line">
+      <stop stop-color="#403e55"/>
+      <stop offset=".58" stop-color="#9586fa"/>
+      <stop offset="1" stop-color="#c0b5ff"/>
+    </linearGradient>
+    <g id="branch" fill="none" stroke-linecap="round" stroke-width="2">
+      <path d="M0 88H326M32 142H129C166 142 153 88 191 88M0 34H83C120 34 107 88 145 88" stroke="#39394b"/>
+      <path d="M0 88H182C218 88 206 34 242 34H273" stroke="url(#line)"/>
+      <circle cx="83" cy="88" r="5" fill="#191921" stroke="#877adc"/>
+      <circle cx="182" cy="88" r="5" fill="#ac9cff" stroke="#39334b"/>
+      <circle cx="273" cy="34" r="5" fill="#1f1e2a" stroke="#c0b5ff"/>
+      <circle cx="326" cy="88" r="4" fill="#9694af"/>
+      <circle cx="32" cy="142" r="4" fill="#58596b"/>
+      <circle cx="129" cy="142" r="5" stroke="#73728b" fill="#18181f"/>
+    </g>
+    <clipPath id="boundary"><rect width="1080" height="176" rx="18"/></clipPath>
+  </defs>
+  <g clip-path="url(#boundary)">
+    <rect width="1080" height="176" fill="url(#surface)"/>
+    <rect width="1080" height="176" fill="url(#dots)"/>
+    <use href="#branch"/>
+    <use href="#branch" transform="translate(1080 176) rotate(180)"/>
+    <path d="M377 70L395 88L377 106M401 106H423" fill="none" stroke="#b9adff" stroke-width="7.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <g font-family="Inter,Segoe UI,Arial,sans-serif">
+      <text x="445" y="110" font-size="66" font-weight="700" letter-spacing="-3" fill="#fafaff">Aether</text>
+      <text x="654" y="99" font-size="30" font-weight="600" letter-spacing="2" fill="#b9adff">IDP</text>
+    </g>
+  </g>
+</svg>
