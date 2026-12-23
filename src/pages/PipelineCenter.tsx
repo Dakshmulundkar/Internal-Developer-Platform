@@ -1,4 +1,3 @@
-import { WorkspaceMetrics } from '../components/WorkspaceMetrics';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { timeAgo } from '../hooks/useDragReorder';
@@ -6,8 +5,8 @@ import { api } from '../services/api';
 import { gateStages, normalizeStages, resolveStageStatus } from '../lib/pipelineStages';
 import {
   Activity, AlertTriangle, ArrowRight, Ban, CheckCircle2, ChevronDown,
-  ChevronUp, Clock3, ExternalLink, FlaskConical, GitBranch, Hammer, Layers, Loader2,
-  Plus, RefreshCw, RotateCcw, Search, Server, Shield, ShieldCheck, Terminal, TrendingUp, User, XCircle, Rocket,
+  ChevronUp, Clock3, ExternalLink, FlaskConical, GitBranch, Hammer, Loader2,
+  Plus, RefreshCw, RotateCcw, Search, Server, Shield, Terminal, TrendingUp, User, XCircle, Rocket,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import {
@@ -643,7 +642,6 @@ export const PipelineCenter: React.FC = () => {
 
   const total = deployments.length;
   const successCount = deployments.filter(d => d.status === 'ready').length;
-  const failedCount = deployments.filter(d => d.status === 'failed').length;
   const successRate = total > 0 ? Math.round((successCount / total) * 100) : 0;
   const avgDur = deployments.length
     ? deployments.reduce((acc, d) => acc + (d.durationMs || 0), 0) / deployments.length
@@ -791,8 +789,6 @@ export const PipelineCenter: React.FC = () => {
     }
   };
 
-  const chooseStatus = (status: string) => setFilters(f => ({ ...f, status }));
-
   return (
     <div className="space-y-6">
       {/* Toast */}
@@ -858,14 +854,6 @@ export const PipelineCenter: React.FC = () => {
           </div>
         </div>
       </div>
-
-      <WorkspaceMetrics label="Build history" items={[
-        { label: 'All builds', value: total, icon: Layers, selected: filters.status === 'all', choose: () => chooseStatus('all') },
-        { label: 'Passed', value: successCount, tone: 'positive', icon: CheckCircle2, selected: filters.status === 'ready', choose: () => chooseStatus('ready') },
-        { label: 'Failed', value: failedCount, tone: 'negative', icon: XCircle, selected: filters.status === 'failed', choose: () => chooseStatus('failed') },
-        { label: 'Success rate', value: total ? successRate + '%' : '—', tone: 'violet', icon: ShieldCheck },
-        { label: 'Avg. duration', value: total ? fmtDur(avgDur) : '—', icon: Clock3 },
-      ]} />
 
       {/* Trend + Queue */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
@@ -970,6 +958,7 @@ export const PipelineCenter: React.FC = () => {
           icon={Terminal}
           title="Build history"
           sub={`${visible.length} shown`}
+          right={total > 0 && <span className="trend-caption hidden sm:inline">{successRate}% passed · {fmtDur(avgDur)} avg.</span>}
         />
 
           {/* Filters */}
@@ -985,6 +974,7 @@ export const PipelineCenter: React.FC = () => {
               />
             </div>
             <select
+              aria-label="Filter builds by status"
               value={filters.status}
               onChange={e => setFilters(f => ({ ...f, status: e.target.value }))}
               className="bg-black/30 border border-white/[0.06] text-zinc-300 focus:outline-none focus:border-white/20 rounded-md p-2 text-xs"

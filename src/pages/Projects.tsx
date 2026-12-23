@@ -1,4 +1,3 @@
-import { ReleaseMetrics } from '../components/WorkspaceMetrics';
 import { SiNetlify, SiVercel } from 'react-icons/si';
 import { PluginIcon } from '../components/PluginIcon';
 import { SiGithub } from 'react-icons/si';
@@ -135,7 +134,6 @@ export const Projects: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <ReleaseMetrics services rows={projects} filter={statusFilter} onChange={setStatusFilter} />
       {/* Header controls */}
       <div className="portal-toolbar">
         {/* Search & Filters */}
@@ -163,6 +161,7 @@ export const Projects: React.FC = () => {
             </select>
 
             <select
+              aria-label="Filter projects by status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="bg-black/30 border border-white/[0.06] text-zinc-300 focus:outline-none focus:border-white/20 rounded-md p-2 text-xs"

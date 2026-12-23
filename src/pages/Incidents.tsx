@@ -1,5 +1,3 @@
-import { WorkspaceMetrics } from '../components/WorkspaceMetrics';
-import { Activity, AlertOctagon, Inbox } from 'lucide-react';
 import { SourceIcon } from '../components/PluginIcon';
 import React, { useState, useEffect, useRef } from 'react';
 import { usePlatform } from '../context/PlatformContext';
@@ -242,32 +240,24 @@ export const Incidents: React.FC = () => {
   if (selectedId === null || !selectedIncident) {
     return (
       <div className="incident-list" data-compact={compact}>
-        <WorkspaceMetrics label="Filter incidents" items={[
-          { label: 'All incidents', icon: Inbox, value: incidents.length, selected: listTab === 'all', choose: () => setListTab('all') },
-          { label: 'Open', icon: AlertOctagon, tone: 'caution', value: incidents.filter(i => i.status === 'open').length, selected: listTab === 'open', choose: () => setListTab('open') },
-          { label: 'Critical', icon: AlertTriangle, tone: 'negative', value: incidents.filter(i => i.severity === 'critical').length, selected: listTab === 'critical', choose: () => setListTab('critical') },
-          { label: 'Investigating', icon: Activity, tone: 'violet', value: incidents.filter(i => i.status === 'investigating').length, selected: listTab === 'investigating', choose: () => setListTab('investigating') },
-          { label: 'Resolved', icon: CheckCircle, tone: 'positive', value: incidents.filter(i => i.status === 'resolved').length, selected: listTab === 'resolved', choose: () => setListTab('resolved') },
-        ]} />
-
-        {/* Task 5d — Filter chips row */}
-        <div className="flex items-center gap-2 py-3 flex-wrap">
+        <div className="flex items-center gap-3 flex-wrap mb-3">
+          <div className="portal-segments" role="group" aria-label="Filter incidents">
+            {(['all', 'open', 'critical', 'investigating', 'resolved'] as const).map(value => (
+              <button key={value} aria-pressed={listTab === value} onClick={() => setListTab(value)}>
+                {value.charAt(0).toUpperCase() + value.slice(1)}
+              </button>
+            ))}
+          </div>
           {serviceFilter !== 'all' && (
             <span className="bg-white/[0.03] border border-white/[0.06] text-zinc-400 text-[10px] font-mono px-2 py-0.5 rounded-full flex items-center gap-1">
               Service: {serviceFilter}
               <button onClick={() => setServiceFilter('all')} className="text-zinc-600 hover:text-zinc-300 cursor-pointer ml-1">×</button>
             </span>
           )}
-            {searchTerm && (
+          {searchTerm && (
             <span className="bg-white/[0.03] border border-white/[0.06] text-zinc-400 text-[10px] font-mono px-2 py-0.5 rounded-full flex items-center gap-1">
               Search: &quot;{searchTerm}&quot;
               <button onClick={() => setSearchTerm('')} className="text-zinc-600 hover:text-zinc-300 cursor-pointer ml-1">×</button>
-            </span>
-          )}
-          {listTab === 'critical' && (
-            <span className="bg-white/[0.03] border border-white/[0.06] text-zinc-400 text-[10px] font-mono px-2 py-0.5 rounded-full flex items-center gap-1">
-              Severity: Critical
-              <button onClick={() => setListTab('all')} className="text-zinc-600 hover:text-zinc-300 cursor-pointer ml-1">×</button>
             </span>
           )}
           <div className="ml-auto flex items-center gap-3">

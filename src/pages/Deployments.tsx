@@ -1,4 +1,3 @@
-import { ReleaseMetrics } from '../components/WorkspaceMetrics';
 import { SiNetlify, SiVercel } from 'react-icons/si';
 import React, { useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
@@ -48,7 +47,6 @@ export const Deployments: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <ReleaseMetrics rows={deployments} filter={statusFilter} onChange={setStatusFilter} />
       {/* Filtering */}
       <div className="portal-toolbar">
         <div className="flex flex-wrap items-center gap-3 flex-1 max-w-2xl">
@@ -75,6 +73,7 @@ export const Deployments: React.FC = () => {
             </select>
 
             <select
+              aria-label="Filter deployments by status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="bg-black/30 border border-white/[0.06] text-zinc-300 focus:outline-none focus:border-white/20 rounded-md p-2 text-xs"

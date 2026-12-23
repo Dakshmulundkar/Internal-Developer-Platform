@@ -1,4 +1,3 @@
-import { WorkspaceMetrics } from '../components/WorkspaceMetrics';
 import { SourceIcon } from '../components/PluginIcon';
 import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
@@ -40,6 +39,7 @@ const sentryLevelColor = (level: string) => {
 
 export const Monitoring: React.FC = () => {
   const { monitoringAlerts: contextAlerts, navigateTo, projects, pluginInstallations, refreshData: refreshPlatformData } = usePlatform();
+  const [showProbes, setShowProbes] = useState(false);
   const [tab, setTab] = useState<'alerts' | 'sentry'>('alerts');
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState<AlertSource | 'all'>('all');
@@ -192,9 +192,6 @@ export const Monitoring: React.FC = () => {
 
   const sentryIssues: SentryIssue[] = liveSentryIssues ?? [];
 
-  const firing   = monitoringAlerts.filter(a => a.status === 'firing').length;
-  const resolved = monitoringAlerts.filter(a => a.status === 'resolved').length;
-
   const filteredAlerts = monitoringAlerts.filter(a => {
     const matchSearch = a.title.toLowerCase().includes(search.toLowerCase()) ||
       (a.projectName || '').toLowerCase().includes(search.toLowerCase());
@@ -209,15 +206,17 @@ export const Monitoring: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <WorkspaceMetrics label="Monitoring overview" items={[
-        { label: 'All alerts', value: monitoringAlerts.length, icon: Activity, selected: tab === 'alerts' && statusFilter === 'all', choose: () => { setTab('alerts'); setStatusFilter('all'); } },
-        { label: 'Firing', value: firing, icon: AlertTriangle, tone: 'negative', selected: tab === 'alerts' && statusFilter === 'firing', choose: () => { setTab('alerts'); setStatusFilter('firing'); } },
-        { label: 'Resolved', value: resolved, icon: CheckCircle, tone: 'positive', selected: tab === 'alerts' && statusFilter === 'resolved', choose: () => { setTab('alerts'); setStatusFilter('resolved'); } },
-        { label: 'Open Sentry issues', value: sentryIssues.filter(i => i.status === 'unresolved').length, icon: Bug, tone: 'violet', selected: tab === 'sentry', choose: () => setTab('sentry') },
-      ]} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="portal-segments" role="group" aria-label="Monitoring source">
+          <button onClick={() => setTab('alerts')} aria-pressed={tab === 'alerts'}>Alerts ({monitoringAlerts.length})</button>
+          <button onClick={() => setTab('sentry')} aria-pressed={tab === 'sentry'}>Sentry issues ({sentryIssues.length})</button>
+        </div>
+        <button className="portal-secondary" aria-expanded={showProbes} aria-controls="probe-tools" onClick={() => setShowProbes(v => !v)}>
+          <Zap size={14} /> Live tests &amp; probes
+        </button>
+      </div>
 
-      <details className="probe-tools portal-panel space-y-4">
-        <summary><Zap size={15} /> Live testing &amp; health probes</summary>
+      <div id="probe-tools" hidden={!showProbes} className="probe-tools portal-panel space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
             <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider flex items-center gap-2">
@@ -347,19 +346,6 @@ export const Monitoring: React.FC = () => {
             {testMessage}
           </div>
         )}
-      </details>
-
-      {/* Tabs */}
-      <div className="portal-segments">
-        {([
-          { id: 'alerts', label: `Monitoring Alerts (${monitoringAlerts.length})` },
-          { id: 'sentry', label: `Sentry Issues (${sentryIssues.length})` },
-        ] as const).map(t => (
-          <button key={t.id} onClick={() => setTab(t.id)}
-            aria-pressed={tab === t.id}>
-            {t.label}
-          </button>
-        ))}
       </div>
 
       {tab === 'alerts' && (
@@ -409,7 +395,7 @@ export const Monitoring: React.FC = () => {
                 <option value="medium">Medium</option>
                 <option value="low">Low</option>
               </select>
-              <select value={statusFilter} onChange={e => setStatusFilter(e.target.value as AlertStatus | 'all')}
+              <select aria-label="Filter alerts by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value as AlertStatus | 'all')}
                 className="bg-black/30 border border-white/[0.06] text-zinc-300 focus:outline-none focus:border-white/20 rounded-md p-2 text-xs">
                 <option value="all">All States</option>
                 <option value="firing">Firing</option>
