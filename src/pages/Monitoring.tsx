@@ -1,3 +1,4 @@
+import { WorkspaceMetrics } from '../components/WorkspaceMetrics';
 import { SourceIcon } from '../components/PluginIcon';
 import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
@@ -87,7 +88,7 @@ export const Monitoring: React.FC = () => {
         const mapped = data.map((r: Record<string, unknown>) => ({
           id: r.id,
           projectId: (r.project_id || r.projectId || '') as string,
-          projectName: (r.project_name || r.projectName || 'Service') as string,
+          projectName: (r.project_name || r.projectName || '') as string,
           title: (r.title || 'System Alert') as string,
           description: (r.description || '') as string,
           severity: ((r.severity || 'medium') as AlertSeverity),
@@ -153,7 +154,13 @@ export const Monitoring: React.FC = () => {
     }
   };
 
-  const monitoringAlerts = liveAlerts ?? contextAlerts;
+  const monitoringAlerts = React.useMemo(() => {
+    if (!liveAlerts) return contextAlerts;
+    const names = new Map(projects.map(project => [project.id, project.name]));
+    return liveAlerts.map(alert => alert.projectName ? alert : {
+      ...alert, projectName: names.get(alert.projectId) || '',
+    });
+  }, [liveAlerts, contextAlerts, projects]);
 
   // Live Sentry issues from connected Sentry installations (empty until
   // fetched; the tab's empty state covers the no-plugin case honestly).
@@ -202,42 +209,20 @@ export const Monitoring: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Page header */}
-      <div className="portal-heading">
+      <WorkspaceMetrics label="Monitoring overview" items={[
+        { label: 'All alerts', value: monitoringAlerts.length, icon: Activity, selected: tab === 'alerts' && statusFilter === 'all', choose: () => { setTab('alerts'); setStatusFilter('all'); } },
+        { label: 'Firing', value: firing, icon: AlertTriangle, tone: 'negative', selected: tab === 'alerts' && statusFilter === 'firing', choose: () => { setTab('alerts'); setStatusFilter('firing'); } },
+        { label: 'Resolved', value: resolved, icon: CheckCircle, tone: 'positive', selected: tab === 'alerts' && statusFilter === 'resolved', choose: () => { setTab('alerts'); setStatusFilter('resolved'); } },
+        { label: 'Open Sentry issues', value: sentryIssues.filter(i => i.status === 'unresolved').length, icon: Bug, tone: 'violet', selected: tab === 'sentry', choose: () => setTab('sentry') },
+      ]} />
 
-        <div>
-          <h3 className="text-base font-semibold text-white flex items-center gap-2">
-            <Activity size={18} className="text-amber-400" />
-            Monitoring & Observability
-          </h3>
-          <p className="text-xs text-zinc-400 mt-1">
-            Track alerts from Grafana, Datadog, Sentry, and your deployment providers.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2 text-xs">
-          <div className="bg-red-500/10 border border-red-500/20 px-3 py-1.5 rounded-lg">
-            <span className="text-red-400 font-bold">{firing}</span>
-            <span className="text-zinc-500 ml-1">firing</span>
-          </div>
-          <div className="bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-lg">
-            <span className="text-emerald-400 font-bold">{resolved}</span>
-            <span className="text-zinc-500 ml-1">resolved</span>
-          </div>
-          <div className="bg-white/[0.03] border border-white/[0.06] px-3 py-1.5 rounded-lg">
-            <span className="text-zinc-200 font-bold">{sentryIssues.filter(i => i.status === 'unresolved').length}</span>
-            <span className="text-zinc-500 ml-1">sentry issues</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Live Testing & Observability Trigger Panel */}
-      <div className="relative overflow-hidden portal-panel p-5 space-y-4">
-
+      <details className="probe-tools portal-panel space-y-4">
+        <summary><Zap size={15} /> Live testing &amp; health probes</summary>
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
             <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider flex items-center gap-2">
               <Zap size={14} className="text-amber-400" />
-              Live testing
+              Test target
             </h4>
             <p className="text-xs text-zinc-400 mt-0.5">
               Send requests to a deployed app to test monitoring and generate real events.
@@ -362,7 +347,7 @@ export const Monitoring: React.FC = () => {
             {testMessage}
           </div>
         )}
-      </div>
+      </details>
 
       {/* Tabs */}
       <div className="portal-segments">
@@ -382,7 +367,7 @@ export const Monitoring: React.FC = () => {
           {/* Filters + list */}
           <div className="lg:col-span-2 space-y-4">
             {/* Filters */}
-            <div className="flex flex-wrap gap-3">
+            <div className="monitor-filters flex flex-wrap gap-3">
               <div className="relative flex-1 min-w-[180px]">
                 <Search className="absolute left-3 top-2.5 text-zinc-600" size={14} />
                 <input value={search} onChange={e => setSearch(e.target.value)}

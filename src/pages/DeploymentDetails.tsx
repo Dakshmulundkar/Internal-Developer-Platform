@@ -11,7 +11,6 @@ import { ActivityFeed } from '../components/ActivityFeed';
 import { CommentSection } from '../components/CommentSection';
 import { ShareDialog } from '../components/ShareDialog';
 import { alertSourceColor } from '../lib/alertUtils';
-import type { DeploymentStatus } from '../types/platform';
 
 export const DeploymentDetails: React.FC = () => {
   const { 
@@ -89,16 +88,6 @@ export const DeploymentDetails: React.FC = () => {
 
   // Seed AI Analysis is demo-only; API mode has no cached deployment diagnosis.
   const aiAnalysis = !isApiAvailable() ? aiExplanations[deployment.id] : undefined;
-
-  const getStatusStyle = (status: DeploymentStatus) => {
-    switch (status) {
-      case 'ready': return 'text-emerald-400 font-bold';
-      case 'failed': return 'text-red-400 font-bold';
-      case 'building': return 'text-blue-400 font-bold animate-pulse';
-      case 'rolled_back': return 'text-purple-400 font-bold';
-      default: return 'text-zinc-400';
-    }
-  };
 
   return (
     <div className="space-y-6">
@@ -219,7 +208,7 @@ export const DeploymentDetails: React.FC = () => {
           <ShareDialog
             entityType="deployment"
             entityId={deployment.id}
-            entityName={`${deployment.project} · ${deployment.branch} @ ${deployment.commitMessage}`}
+            entityName={`${deployment.projectName} · ${deployment.branch} @ ${deployment.commitMessage}`}
             onClose={() => setShowShare(false)}
           />
         )}

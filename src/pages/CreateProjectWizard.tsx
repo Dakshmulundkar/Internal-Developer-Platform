@@ -3,7 +3,7 @@ import React, { useState, useRef } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { isApiAvailable } from '../services/api';
 import { 
-  ArrowLeft, ArrowRight, CheckCircle2, Cpu, 
+  ArrowLeft, ArrowRight, CheckCircle2,
   GitBranch, Key, Check, Info, AlertCircle
 } from 'lucide-react';
 import type { ProviderType, EnvironmentType } from '../types/platform';

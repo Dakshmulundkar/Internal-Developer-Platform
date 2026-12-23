@@ -1,3 +1,4 @@
+import { AccountAvatar } from './AccountAvatar';
 import { useState } from 'react';
 import {
   LayoutDashboard, FolderGit2, Rocket, AlertOctagon, RefreshCw, Bell, Terminal,
@@ -87,7 +88,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
       </div>
       {user && (
         <button className="nav-account" onClick={() => go('settings', 'account')} title="Account settings">
-          <img src={user.avatarUrl} alt="" />
+          <AccountAvatar name={user.name} url={user.avatarUrl} />
           <span className="min-w-0 flex-1">
             <strong className="block truncate">{user.name}</strong>
             <span className="block truncate">{user.email || user.role}</span>

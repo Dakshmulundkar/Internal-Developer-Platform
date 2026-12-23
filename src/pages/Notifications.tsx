@@ -18,6 +18,11 @@ export const Notifications: React.FC = () => {
     navigateTo 
   } = usePlatform();
 
+  const [filter, setFilter] = React.useState<'All' | 'Unread' | 'Invites'>('All');
+  const visible = notifications.filter(n =>
+    filter === 'All' || (filter === 'Unread' ? !n.read : n.type === 'team_invite'));
+  const unread = notifications.filter(n => !n.read).length;
+
   const getIcon = (type: string) => {
     switch (type) {
       case 'incident':  return <AlertOctagon size={16} className="text-red-400" />;
@@ -63,17 +68,17 @@ export const Notifications: React.FC = () => {
   };
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="notice-feed mx-auto space-y-6">
       {/* Header */}
       <div className="portal-heading">
-        <div>
-          <h3 className="text-sm font-semibold text-white tracking-tight">Notifications</h3>
-          <p className="text-[11px] text-zinc-400 mt-0.5">
-            System alerts, deployment events, and team invitations.
-          </p>
+        <div className="portal-segments" aria-label="Filter notifications">
+          {(['All', 'Unread', 'Invites'] as const).map(label => (
+            <button key={label} aria-pressed={filter === label} onClick={() => setFilter(label)}>
+              {label}{label === 'Unread' && <span>{unread}</span>}
+            </button>
+          ))}
         </div>
-        
-        {notifications.filter(n => !n.read).length > 0 && (
+        {unread > 0 && (
           <button
             onClick={markAllNotificationsRead}
             className="flex items-center gap-1.5 portal-secondary text-zinc-300 font-medium py-1.5 px-3 rounded text-xs transition-all"
@@ -86,13 +91,13 @@ export const Notifications: React.FC = () => {
 
       {/* Feed */}
       <div className="portal-panel overflow-hidden divide-y divide-white/[0.06]">
-        {notifications.length === 0 ? (
+        {visible.length === 0 ? (
           <div className="portal-empty">
             <Bell size={24} className="mx-auto mb-2 text-zinc-700" />
-            No notifications.
+            {filter === 'Unread' ? 'You’re all caught up.' : filter === 'Invites' ? 'No team invitations.' : 'No notifications yet.'}
           </div>
         ) : (
-          notifications.map(n => {
+          visible.map(n => {
             const isInvite = n.type === 'team_invite';
             const inviteStatus = isInvite ? getInviteStatus(n.teamMemberId) : null;
             const inviteActioned = inviteStatus === 'accepted' || inviteStatus === 'declined';
@@ -105,7 +110,8 @@ export const Notifications: React.FC = () => {
               <div
                 key={n.id}
                 onClick={() => handleNotificationClick(n)}
-                className={`p-4 transition-all flex gap-3 text-xs
+                data-unread={!n.read && !inviteHandled}
+                className={`notice-item p-4 transition-all flex gap-3 text-xs
                   ${!n.read && !inviteHandled ? 'bg-white/[0.02] border-l-2 border-zinc-600' : ''}
                   ${!isInvite ? 'hover:bg-white/[0.02] cursor-pointer' : 'cursor-default'}
                 `}
@@ -164,9 +170,9 @@ export const Notifications: React.FC = () => {
                   )}
 
                   {/* Navigate hint for non-invite notifications */}
-                  {!isInvite && (
+                  {!isInvite && (n.incidentId || n.deploymentId || n.projectId || !n.read) && (
                     <span className="inline-block mt-2 font-mono text-[9px] text-zinc-500 bg-white/[0.03] border border-white/[0.06] px-1.5 py-0.5 rounded hover:underline">
-                      Inspect alert target event →
+                      {n.incidentId ? 'View incident' : n.deploymentId ? 'View deployment' : n.projectId ? 'View project' : 'Mark as read'} →
                     </span>
                   )}
                 </div>

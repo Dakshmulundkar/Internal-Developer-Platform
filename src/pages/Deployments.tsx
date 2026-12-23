@@ -1,3 +1,5 @@
+import { ReleaseMetrics } from '../components/WorkspaceMetrics';
+import { SiNetlify, SiVercel } from 'react-icons/si';
 import React, { useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { Search, ChevronRight, History, RefreshCw } from 'lucide-react';
@@ -46,6 +48,7 @@ export const Deployments: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <ReleaseMetrics rows={deployments} filter={statusFilter} onChange={setStatusFilter} />
       {/* Filtering */}
       <div className="portal-toolbar">
         <div className="flex flex-wrap items-center gap-3 flex-1 max-w-2xl">
@@ -146,8 +149,8 @@ export const Deployments: React.FC = () => {
                     {/* Project & Provider */}
                     <td className="p-4 font-semibold text-white">
                       <button className="text-left hover:underline" onClick={() => navigateTo('deployment-details', { deploymentId: deploy.id })}>{deploy.projectName}</button>
-                      <span className="text-[9px] font-bold text-zinc-600 font-mono uppercase mt-0.5 block">
-                        {deploy.provider}
+                      <span className="text-[10px] text-zinc-500 capitalize mt-1 flex items-center gap-1.5">
+                        {deploy.provider === 'netlify' ? <SiNetlify /> : <SiVercel />} {deploy.provider}
                       </span>
                     </td>
 
@@ -164,7 +167,7 @@ export const Deployments: React.FC = () => {
                           <img src={deploy.authorAvatar} alt="" className="w-3.5 h-3.5 rounded-full" />
                         )}
                         <span className="text-[10px] text-zinc-500 font-mono">
-                          SHA: {deploy.commitHash}{deploy.author && ` by ${deploy.author}`}
+                          <span title={deploy.commitHash}>{deploy.commitHash?.slice(0, 8)}</span>{deploy.author && ` by ${deploy.author}`}
                         </span>
                       </div>
                     </td>

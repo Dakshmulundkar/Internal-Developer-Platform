@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { isApiAvailable, api } from '../services/api';
 import {
   AlertTriangle, RefreshCw, MessageSquare, RotateCcw, XCircle, Zap,
-  Rocket, Send, UserPlus, Loader,
+  Rocket, UserPlus, Loader,
 } from 'lucide-react';
 
 export type ActivityItem = {

@@ -1,3 +1,4 @@
+import { AccountAvatar } from './AccountAvatar';
 import { SiGithub } from 'react-icons/si';
 import { AIAssistantFAB } from './AIAssistantFAB';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
@@ -208,20 +209,20 @@ export function Header({ onOpenNavigation }: { onOpenNavigation: () => void }) {
   const getHeaderTitle = () => {
     switch (currentPage) {
       case 'dashboard': return 'Dashboard';
-      case 'projects': return 'Project & Service Catalog';
+      case 'projects': return 'Projects';
       case 'create-project': return 'Register New Service';
       case 'project-details': return 'Service Details & Health';
-      case 'deployments': return 'Deployment Timeline';
-      case 'deployment-details': return 'Compilation Logs & Diagnostics';
-      case 'incidents': return 'Incident Center';
-      case 'rollback-recovery': return 'Recovery & Rollback Center';
-      case 'ai-assistant': return 'Aether AI Diagnostic Co-pilot';
-      case 'notifications': return 'Audit Logs & Notifications';
-      case 'settings': return 'Settings & Credentials';
-      case 'integrations': return 'Plugin Marketplace & Integrations';
+      case 'deployments': return 'Deployments';
+      case 'deployment-details': return 'Deployment details';
+      case 'incidents': return 'Incidents';
+      case 'rollback-recovery': return 'Rollback & Recovery';
+      case 'ai-assistant': return 'AI Assistant';
+      case 'notifications': return 'Notifications';
+      case 'settings': return 'Settings';
+      case 'integrations': return 'Integrations';
       case 'plugin-config': return 'Plugin Configuration';
-      case 'monitoring': return 'Monitoring & Observability';
-      case 'automation': return 'Pipeline Center';
+      case 'monitoring': return 'Monitoring';
+      case 'automation': return 'Pipelines';
       case 'scheduled-tasks': return 'Scheduled Tasks';
       default: return 'Control Center';
     }
@@ -352,7 +353,7 @@ export function Header({ onOpenNavigation }: { onOpenNavigation: () => void }) {
         <div className="relative w-8 h-8" ref={userMenuRef}>
           <button onClick={() => setShowUserMenu(!showUserMenu)} aria-label="User menu" aria-expanded={showUserMenu}
             className="absolute inset-0 w-full h-full rounded-full border border-white/[0.06] hover:border-white/20 transition-all overflow-hidden">
-            {user && <img src={user.avatarUrl} alt={user.name} className="w-full h-full object-cover" />}
+            {user && <AccountAvatar name={user.name} url={user.avatarUrl} size={30} />}
           </button>
 
           {showUserMenu && (

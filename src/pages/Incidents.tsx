@@ -1,10 +1,12 @@
+import { WorkspaceMetrics } from '../components/WorkspaceMetrics';
+import { Activity, AlertOctagon, Inbox } from 'lucide-react';
 import { SourceIcon } from '../components/PluginIcon';
 import React, { useState, useEffect, useRef } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { aiExplanations } from '../data/seedData';
 import { isApiAvailable, api } from '../services/api';
 import {
-  Search, ArrowLeft, ChevronDown, CheckCircle, RefreshCw,
+  type LucideIcon, Search, ArrowLeft, ChevronDown, CheckCircle, RefreshCw,
   Settings, Code, ExternalLink, ChevronRight, AlertTriangle,
   MessageSquare, Zap, Terminal, Send, Filter, Share2, Shield, UserPlus
 } from 'lucide-react';
@@ -19,7 +21,7 @@ import type { Incident, IncidentSeverity, IncidentStatus } from '../types/platfo
 // ─────────────────────────────────────────────────────────────────────
 
 interface RemediationStep {
-  icon: React.ComponentType<{ size?: number; className?: string }>;
+  icon: LucideIcon;
   title: string;
   description: string;
   isResolveLink?: boolean;
@@ -37,7 +39,7 @@ function getRemediationSteps(deploymentId?: string): RemediationStep[] {
       const splitIdx = rec.search(/[.:]/);
       const title = splitIdx > 0 ? rec.slice(0, splitIdx) : rec.slice(0, 50);
       const description = splitIdx > 0 ? rec.slice(splitIdx + 1).trim() : '';
-      let icon: React.ComponentType<{ size?: number; className?: string }> = ChevronRight;
+      let icon: LucideIcon = ChevronRight;
       if (/rollback|restore|revert/i.test(rec)) icon = RefreshCw;
       else if (/variable|environment|config/i.test(rec)) icon = Settings;
       else if (/log|examine|inspect|check/i.test(rec)) icon = Search;
@@ -231,7 +233,7 @@ export const Incidents: React.FC = () => {
   const relatedAlerts = selectedIncident
     ? monitoringAlerts.filter(a => a.incidentId === selectedIncident.id)
     : [];
-  const hasCritical = incidents.some(i => i.severity === 'critical');
+  const [compact, setCompact] = useState(false);
 
   // ─────────────────────────────────────────────────────────────────
   // LIST VIEW
@@ -239,34 +241,14 @@ export const Incidents: React.FC = () => {
 
   if (selectedId === null || !selectedIncident) {
     return (
-      <div className="incident-list">
-        {/* Jira-style page header */}
-        <div className="portal-heading mb-4">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-              <AlertTriangle size={15} className="text-red-400" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-white tracking-tight">Incidents</h2>
-              <p className="text-[10px] text-zinc-500 mt-0.5">{incidents.length} total · {incidents.filter(i => i.status !== 'resolved').length} open</p>
-            </div>
-          </div>
-        </div>
-        {/* Task 5c — Tab bar */}
-        <div className="portal-segments mb-0">
-          {(['all', 'open', 'critical', 'investigating', 'resolved'] as ListTab[]).map(tab => (
-            <button
-              key={tab}
-              onClick={() => setListTab(tab)}
-              className="capitalize" aria-pressed={listTab === tab}
-            >
-              {tab}
-              {tab === 'critical' && hasCritical && listTab !== 'critical' && (
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500 ml-1" />
-              )}
-            </button>
-          ))}
-        </div>
+      <div className="incident-list" data-compact={compact}>
+        <WorkspaceMetrics label="Filter incidents" items={[
+          { label: 'All incidents', icon: Inbox, value: incidents.length, selected: listTab === 'all', choose: () => setListTab('all') },
+          { label: 'Open', icon: AlertOctagon, tone: 'caution', value: incidents.filter(i => i.status === 'open').length, selected: listTab === 'open', choose: () => setListTab('open') },
+          { label: 'Critical', icon: AlertTriangle, tone: 'negative', value: incidents.filter(i => i.severity === 'critical').length, selected: listTab === 'critical', choose: () => setListTab('critical') },
+          { label: 'Investigating', icon: Activity, tone: 'violet', value: incidents.filter(i => i.status === 'investigating').length, selected: listTab === 'investigating', choose: () => setListTab('investigating') },
+          { label: 'Resolved', icon: CheckCircle, tone: 'positive', value: incidents.filter(i => i.status === 'resolved').length, selected: listTab === 'resolved', choose: () => setListTab('resolved') },
+        ]} />
 
         {/* Task 5d — Filter chips row */}
         <div className="flex items-center gap-2 py-3 flex-wrap">
@@ -292,8 +274,8 @@ export const Incidents: React.FC = () => {
             <span className="text-[10px] text-zinc-600 font-mono">
               {filteredIncidents.length} results / {incidents.length} total
             </span>
-            <button className="bg-white/[0.03] border border-white/[0.06] text-zinc-400 text-xs px-3 py-1.5 rounded-md flex items-center gap-1.5">
-              <Filter size={12} /> Columns
+            <button className="portal-secondary" aria-pressed={compact} onClick={() => setCompact(v => !v)}>
+              <Filter size={13} /> {compact ? 'Show all columns' : 'Compact view'}
             </button>
           </div>
         </div>
@@ -645,7 +627,7 @@ export const Incidents: React.FC = () => {
                           </span>
                         ),
                       },
-                    ].filter((row): row is { label: string; value: React.ReactNode } => !!row).map(row => (
+                    ].filter((row): row is NonNullable<typeof row> => !!row).map(row => (
                       <div key={row.label} className="flex justify-between py-2.5 text-xs">
                         <span className="text-zinc-500 shrink-0 mr-4">{row.label}</span>
                         <span className="text-right font-mono text-[11px] text-zinc-300 break-all">{row.value}</span>

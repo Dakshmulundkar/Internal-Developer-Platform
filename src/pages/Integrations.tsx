@@ -94,10 +94,10 @@ export const Integrations: React.FC = () => {
         <div>
           <h3 className="text-base font-semibold text-white flex items-center gap-2">
             <Puzzle size={18} className="text-violet-400" />
-            Plugin Marketplace
+            Integration catalog
           </h3>
           <p className="text-xs text-zinc-400 mt-1">
-            Connect your tools to bring deployments, alerts, and incidents into Aether.
+            Connect your deployment, monitoring, and collaboration tools.
           </p>
         </div>
         <div className="flex items-center gap-3 text-xs font-mono text-zinc-500 shrink-0">
@@ -109,12 +109,6 @@ export const Integrations: React.FC = () => {
           </span>
         </div>
       </div>
-
-      {/* Plugin architecture note */}
-      <details className="portal-panel px-4 py-3 text-xs text-zinc-400">
-        <summary className="cursor-pointer text-zinc-200 font-medium">How plugin data flows through Aether</summary>
-        <p className="mt-2">Plugin adapters receive events from provider APIs and webhooks. Aether converts them to a common format for the dashboard, alerts, incidents, AI analysis, and rollbacks.</p>
-      </details>
 
       {/* Tabs + search + category filters */}
       <div className="plugin-filters">
@@ -136,7 +130,7 @@ export const Integrations: React.FC = () => {
 
         <div className="flex flex-wrap gap-2">
           {CATEGORIES.map(cat => (
-            <button key={cat.id} onClick={() => setCategoryFilter(cat.id as PluginCategory | 'all')}
+            <button key={cat.id} aria-pressed={categoryFilter === cat.id} onClick={() => setCategoryFilter(cat.id as PluginCategory | 'all')}
               className={`px-3 py-1.5 rounded-lg text-[10px] font-semibold border transition-all font-mono ${
                 categoryFilter === cat.id
                   ? 'border-white/20 bg-white/5 text-zinc-200'
@@ -147,6 +141,12 @@ export const Integrations: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {/* Plugin architecture note */}
+      <details className="integration-help text-xs text-zinc-400">
+        <summary className="cursor-pointer text-zinc-200 font-medium">How integrations work</summary>
+        <p className="mt-2">Plugin adapters receive events from provider APIs and webhooks. Aether converts them to a common format for the dashboard, alerts, incidents, AI analysis, and rollbacks.</p>
+      </details>
 
       {/* Plugin cards grid */}
       {filteredDefs.length === 0 ? (

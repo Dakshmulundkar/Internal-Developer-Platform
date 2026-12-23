@@ -1,3 +1,5 @@
+import { ReleaseMetrics } from '../components/WorkspaceMetrics';
+import { SiNetlify, SiVercel } from 'react-icons/si';
 import { PluginIcon } from '../components/PluginIcon';
 import { SiGithub } from 'react-icons/si';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
@@ -77,14 +79,22 @@ export const Projects: React.FC = () => {
     }
   }, []);
 
-  // Helper to fetch last deployment info for a project
-  const getLastDeployInfo = useCallback((projectId: string) => {
-    const projectDeploys = deployments.filter(d => d.projectId === projectId);
-    if (projectDeploys.length === 0) return 'No deployments';
-    const latest = projectDeploys[0];
-    const timeStr = new Date(latest.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' });
-    return `${latest.version} (${timeStr})`;
+  const releases = React.useMemo(() => {
+    const byProject = new Map<string, typeof deployments>();
+    for (const deployment of deployments) {
+      const items = byProject.get(deployment.projectId) ?? [];
+      items.push(deployment);
+      byProject.set(deployment.projectId, items);
+    }
+    return byProject;
   }, [deployments]);
+
+  const getLastDeployInfo = (projectId: string) => {
+    const latest = releases.get(projectId)?.[0];
+    if (!latest) return 'No deployments';
+    const date = new Date(latest.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return latest.version + ' · ' + date;
+  };
 
   // Handle card click — navigate to project details
   const handleCardClick = useCallback((projectId: string) => {
@@ -125,6 +135,7 @@ export const Projects: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <ReleaseMetrics services rows={projects} filter={statusFilter} onChange={setStatusFilter} />
       {/* Header controls */}
       <div className="portal-toolbar">
         {/* Search & Filters */}
@@ -179,15 +190,15 @@ export const Projects: React.FC = () => {
       {filteredProjects.length === 0 ? (
         <div className="portal-panel p-12 text-center max-w-lg mx-auto">
           <FolderGit2 className="mx-auto text-zinc-600 mb-3" size={32} />
-          <h3 className="text-sm font-semibold text-white mb-1">No services matched criteria</h3>
+          <h3 className="text-sm font-semibold text-white mb-1">No matching projects</h3>
           <p className="text-xs text-zinc-400 mb-4">
-            Try adjusting your search queries or register a new repository to verify.
+            Try another filter or register a new service.
           </p>
           <button
             onClick={() => navigateTo('create-project')}
             className="portal-secondary text-zinc-200 font-medium py-1.5 px-3 rounded text-xs transition-all"
           >
-            Register first service
+            Register service
           </button>
         </div>
       ) : (
@@ -206,7 +217,8 @@ export const Projects: React.FC = () => {
             >
               {/* Card Header */}
               <div className="p-5 border-b border-white/[0.06]">
-                <div className="flex justify-between items-start gap-2 mb-2">
+                <div className="flex justify-between items-center gap-2 mb-2">
+                  <span className="project-mark">{project.provider === 'netlify' ? <SiNetlify /> : <SiVercel />}</span>
                   <h4 className="font-semibold text-white text-sm truncate flex-1">
                     {project.name}
                   </h4>
@@ -235,7 +247,7 @@ export const Projects: React.FC = () => {
                     </div>
                   </div>
                 </div>
-                <p className="text-zinc-400 text-xs line-clamp-2 h-10 leading-normal mt-1.5">{project.description}</p>
+                <p className="text-zinc-400 text-xs line-clamp-2 min-h-5 leading-normal mt-1.5">{project.description}</p>
               </div>
 
               {/* Card Meta Body */}
@@ -296,6 +308,22 @@ export const Projects: React.FC = () => {
                   );
                 })()}
               </div>
+
+              {releases.has(project.id) && (
+                <div className="release-strip">
+                  <span>Recent builds</span>
+                  <div aria-label="Recent builds, oldest to newest">
+                    {releases.get(project.id)!.slice(0, 18).reverse().map(d => (
+                      <button key={d.id} data-status={d.status}
+                        title={d.version + ' · ' + d.status} aria-label={d.version + ' ' + d.status}
+                        onClick={event => {
+                          event.stopPropagation();
+                          navigateTo('deployment-details', { deploymentId: d.id });
+                        }} />
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Card Footer Actions */}
               <div className="px-5 py-3.5 border-t border-white/[0.06] flex flex-wrap gap-2 items-center justify-between">

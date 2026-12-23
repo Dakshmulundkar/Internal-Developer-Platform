@@ -2,12 +2,11 @@ import React, { useState, useEffect, useRef } from 'react';
 import { isApiAvailable, api } from '../services/api';
 import { usePlatform } from '../context/PlatformContext';
 import { 
-  ArrowLeft, RefreshCw, AlertTriangle, ShieldCheck, 
-  Play, CheckCircle, Clock, Server, ArrowRight, User, MessageSquare 
+  RefreshCw, AlertTriangle, ShieldCheck,
+  Clock, MessageSquare
 } from 'lucide-react';
 import { ActivityFeed } from '../components/ActivityFeed';
 import { CommentSection } from '../components/CommentSection';
-import type { Deployment, Project } from '../types/platform';
 
 export const RollbackRecovery: React.FC = () => {
   const { 
@@ -16,7 +15,6 @@ export const RollbackRecovery: React.FC = () => {
     rollbackOperations, 
     startRollback, 
     activeProjectId,
-    navigateTo,
     teamMembers,
     user,
   } = usePlatform();
@@ -29,8 +27,6 @@ export const RollbackRecovery: React.FC = () => {
   const [rollbackError, setRollbackError] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const currentProject = projects.find(p => p.id === selectedProjId);
-
   const userProjectRole = teamMembers.find(
     (tm) => tm.projectId === (selectedProjId || projects[0]?.id) && tm.userId === user?.id
   )?.role ?? 'admin';
@@ -39,10 +35,6 @@ export const RollbackRecovery: React.FC = () => {
   const candidateDeploys = deployments.filter(
     d => d.projectId === selectedProjId && d.status === 'ready'
   );
-
-  const activeFailedDeploy = deployments.filter(
-    d => d.projectId === selectedProjId
-  )[0]; // Latest deployment (could be failed or ready)
 
   // Rollback logs for the selected project
   const projectRollbacks = rollbackOperations.filter(r => r.projectId === selectedProjId);
@@ -105,15 +97,15 @@ export const RollbackRecovery: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Rollback Trigger panel */}
         <div className="portal-panel p-5 lg:col-span-2 space-y-4">
-          <h3 className="text-sm font-semibold text-white mb-2">Initiate Recovery Rollback</h3>
+          <h3 className="text-sm font-semibold text-white mb-2">Restore a deployment</h3>
 
           {/* Warning banner */}
           <div className="bg-amber-500/5 border border-amber-500/20 p-4 rounded-lg flex items-start gap-2.5 text-xs text-amber-400">
             <AlertTriangle className="text-amber-400 shrink-0 mt-0.5" size={16} />
             <div>
-              <span className="font-semibold text-white block mb-0.5">Destructive Infrastructure Redirection Warning</span>
+              <span className="font-semibold text-white block mb-0.5">This changes production traffic</span>
               <p className="leading-relaxed text-zinc-400">
-                Redirection will modify edge routing rules immediately. This overrides the active production deployments on Vercel or Netlify. Please confirm stability metrics of the target archive first.
+                A rollback immediately sends traffic to the selected version. Check its health and build logs before continuing.
               </p>
             </div>
           </div>
@@ -121,7 +113,7 @@ export const RollbackRecovery: React.FC = () => {
           <div className="space-y-4">
             {/* Project Select */}
             <div>
-              <label className="block text-xs font-semibold text-zinc-400 mb-1">Target Service</label>
+              <label className="block text-xs font-semibold text-zinc-400 mb-1">Service</label>
               <select
                 value={selectedProjId}
                 onChange={(e) => {
@@ -140,18 +132,18 @@ export const RollbackRecovery: React.FC = () => {
             {/* Target Stable Deployments select */}
             {candidateDeploys.length === 0 ? (
               <div className="p-4 bg-white/[0.02] border border-white/[0.06] text-zinc-500 rounded text-center text-xs">
-                No stable candidate archive deployments found for this service.
+                This service has no successful deployments to restore.
               </div>
             ) : (
               <div>
-                <label className="block text-xs font-semibold text-zinc-400 mb-1">Target Stable Version</label>
+                <label className="block text-xs font-semibold text-zinc-400 mb-1">Stable version</label>
                 <select
                   value={targetDeployId}
                   onChange={(e) => setTargetDeployId(e.target.value)}
                   disabled={!!activeRollback}
                   className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 focus:outline-none focus:border-white/20 rounded-md p-2.5 text-xs font-mono"
                 >
-                  <option value="">-- Select a stable archive deployment --</option>
+                  <option value="">Choose a successful deployment</option>
                   {candidateDeploys.map(d => (
                     <option key={d.id} value={d.id}>
                       {d.version} - Commit {d.commitHash} ({d.commitMessage.substr(0, 35)}...)
@@ -178,7 +170,7 @@ export const RollbackRecovery: React.FC = () => {
                     className="bg-white text-black opacity-50 cursor-not-allowed font-medium py-2.5 px-4 rounded-lg text-xs flex items-center gap-1.5 font-mono"
                   >
                     <RefreshCw size={14} />
-                    Initiate API Rollback Route
+                    Roll back production
                   </button>
                 ) : (
                   <button
@@ -187,7 +179,7 @@ export const RollbackRecovery: React.FC = () => {
                     className="portal-primary disabled:opacity-50 font-medium py-2.5 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5 font-mono"
                   >
                     <RefreshCw size={14} />
-                    Initiate API Rollback Route
+                    Roll back production
                   </button>
                 )}
               </div>
@@ -197,7 +189,7 @@ export const RollbackRecovery: React.FC = () => {
 
         {/* Live progress and audit logger */}
         <div className="portal-panel p-5 space-y-4">
-          <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">Active Recovery Monitor</h4>
+          <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">Recovery status</h4>
           
           {(apiRollbackId || activeRollback) ? (
             <div className="space-y-4">
@@ -225,8 +217,8 @@ export const RollbackRecovery: React.FC = () => {
           ) : (
             <div className="p-8 text-center text-zinc-600 border border-white/[0.06] rounded-lg bg-white/[0.01]">
               <ShieldCheck size={28} className="text-zinc-700 mx-auto mb-2" />
-              <p className="text-xs text-zinc-300 font-semibold">Recovery systems ready</p>
-              <p className="text-[10px] text-zinc-500 mt-1">Select a stable candidate deployment to launch.</p>
+              <p className="text-xs text-zinc-300 font-semibold">No rollback in progress</p>
+              <p className="text-[10px] text-zinc-500 mt-1">Choose a service and a version to restore.</p>
             </div>
           )}
         </div>
@@ -234,11 +226,11 @@ export const RollbackRecovery: React.FC = () => {
 
       {/* Rollback audits timeline */}
       <div className="portal-panel p-5">
-        <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider mb-4">Rollback Recovery Audit Logs</h4>
+        <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider mb-4">Rollback history</h4>
         
         <div className="space-y-3">
           {projectRollbacks.length === 0 ? (
-            <p className="text-xs text-zinc-600 italic font-mono">No previous rollback events recorded for this project.</p>
+            <p className="text-xs text-zinc-600 italic font-mono">No rollbacks recorded for this project.</p>
           ) : (
             projectRollbacks.map(rb => (
               <div key={rb.id} className="p-4 bg-white/[0.02] rounded-lg border border-white/[0.06] text-xs">

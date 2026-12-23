@@ -44,17 +44,6 @@
 }
 .auth-card .provider-button { width: 100%; margin-bottom: 10px; }
 .provider-button:hover:enabled { background: var(--hover); }
-.companion-help {
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--hover);
-  font-size: 13px;
-  line-height: 1.5;
-}
-.companion-help p { margin: 5px 0 8px; color: var(--dim); }
-.companion-help code { white-space: nowrap; color: var(--text); }
-.companion-help a { color: inherit; font-weight: 600; text-underline-offset: 3px; }
 .auth-divider {
   margin: 20px 0;
   display: flex;

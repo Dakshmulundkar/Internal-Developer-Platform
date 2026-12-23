@@ -25,7 +25,7 @@ export const AIAssistant: React.FC = () => {
     {
       id: 'm1',
       sender: 'assistant',
-      content: 'Hello! I am Aether, your IDP Recovery Co-pilot. Select a service or incident context, then ask me to diagnose pipeline failures, summarize errors, or list suggested troubleshooting routines.',
+      content: 'What would you like to investigate? Choose a project, build, or incident, then ask about errors or next steps.',
       createdAt: new Date().toISOString()
     }
   ]);
@@ -161,12 +161,12 @@ export const AIAssistant: React.FC = () => {
         <div className="space-y-4">
           <div className="flex items-center gap-2 border-b border-white/[0.06] pb-2.5">
             <Cpu size={16} className="text-zinc-500" />
-            <h3 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">AI Diagnostic Scope</h3>
+            <h3 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">Context</h3>
           </div>
 
           {/* Project select */}
           <div className="space-y-1.5">
-            <label className="block text-[10px] font-semibold text-zinc-500 uppercase">Service Project</label>
+            <label className="block text-[10px] font-semibold text-zinc-500 uppercase">Project</label>
             <select
               value={selectedProjId}
               onChange={(e) => setSelectedProjId(e.target.value)}
@@ -197,7 +197,7 @@ export const AIAssistant: React.FC = () => {
 
           {/* Incident select */}
           <div className="space-y-1.5">
-            <label className="block text-[10px] font-semibold text-zinc-500 uppercase">Incident Alert</label>
+            <label className="block text-[10px] font-semibold text-zinc-500 uppercase">Incident</label>
             <select
               value={selectedIncidentId}
               onChange={(e) => setSelectedIncidentId(e.target.value)}
@@ -217,7 +217,7 @@ export const AIAssistant: React.FC = () => {
         <div className="p-3 bg-white/[0.02] rounded border border-white/[0.06] text-[10px] text-zinc-500 leading-normal flex gap-2">
           <Info size={18} className="shrink-0 text-zinc-600" />
           <span>
-            <b className="text-zinc-400">Aether Guardrails:</b> Aether diagnostics provide advice. AI does not perform destructive rollbacks autonomously. Manual confirmations are required.
+            Aether suggests fixes. Only you can confirm a rollback.
           </span>
         </div>
       </div>
@@ -228,11 +228,11 @@ export const AIAssistant: React.FC = () => {
         <div className="bg-white/[0.02] border-b border-white/[0.06] px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs">
             <Bot size={16} className="text-zinc-400" />
-            <span className="font-semibold text-zinc-200">Aether Diagnostic Assistant</span>
+            <span className="font-semibold text-zinc-200">Aether Assistant</span>
           </div>
           <span className="text-[10px] font-mono text-emerald-400 flex items-center gap-1">
             <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></span>
-            Co-pilot Active
+            Ready
           </span>
         </div>
 
@@ -325,7 +325,7 @@ export const AIAssistant: React.FC = () => {
             type="text"
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
-            placeholder="Ask Aether diagnostic questions (e.g. Why did this build run fail?)..."
+            placeholder="Ask about a build, error, or incident…"
             className="flex-1 bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md px-3 py-2 text-xs font-sans"
           />
           <button

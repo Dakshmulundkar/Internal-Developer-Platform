@@ -280,7 +280,7 @@ type TabId = 'rules' | 'tasks';
 interface SchedulerState { available: boolean; running: boolean | null; jobs: number }
 
 export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = 'rules' }) => {
-  const { user, projects } = usePlatform();
+  const { projects } = usePlatform();
 
   const [tab, setTab] = useState<TabId>(initialTab);
   const [view, setView] = useState<'list' | 'composer'>('list');
@@ -305,7 +305,11 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
   // Shared UI state
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
-  const [confirm, setConfirm] = useState<{ kind: 'delete-rule' | 'bulk-rules' | 'delete-task'; title: string; message: string; payload: unknown } | null>(null);
+  const [confirm, setConfirm] = useState<({ title: string; message: string } & (
+    | { kind: 'delete-rule'; payload: AutomationRule }
+    | { kind: 'delete-task'; payload: ScheduledTask }
+    | { kind: 'bulk-rules'; payload: string[] }
+  )) | null>(null);
 
   // Filters
   const [query, setQuery] = useState('');
@@ -391,19 +395,10 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
     runs: rules.reduce((s, r) => s + (r.trigger_count || 0), 0),
   }), [rules]);
 
-  const taskStats = useMemo(() => {
-    const enabled = tasks.filter(t => t.enabled);
-    let nextLabel = '—';
-    let nextTime = Infinity;
-    for (const t of enabled) {
-      const cand = Date.parse(nextCronRun(t.cron_expression, new Date()));
-      if (!Number.isNaN(cand) && cand < nextTime) {
-        nextTime = cand;
-        nextLabel = nextCronRun(t.cron_expression);
-      }
-    }
-    return { total: tasks.length, active: enabled.length, next: nextLabel };
-  }, [tasks]);
+  const taskStats = useMemo(() => ({
+    total: tasks.length,
+    active: tasks.filter(t => t.enabled).length,
+  }), [tasks]);
 
   const filteredRules = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -428,12 +423,6 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
       return true;
     });
   }, [tasks, query, fTaskType, fProject, fStatus]);
-
-  const ruleNameById = useMemo(() => {
-    const m = new Map<string, string>();
-    rules.forEach(r => m.set(r.id, r.name));
-    return m;
-  }, [rules]);
 
   /* ── Reorder (persisted via sort_order) ── */
 
@@ -488,7 +477,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
         op: String(c.op) || 'eq',
         value: Array.isArray(c.value) ? (c.value as string[]).join(', ') : String(c.value ?? ''),
       })),
-      actions: (rule.actions || []).map(a => ({ ...a }) as RuleAction),
+      actions: (rule.actions || []).map(a => ({ ...a, type: String(a.type) })),
     });
     setTestResult(null);
     setError('');
@@ -598,18 +587,16 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
     });
   };
 
-  const handleBulkDelete = async () => {
-    if (!confirm) return;
-    const ids = [...selected];
-    try {
-      await Promise.all(ids.map(id => api.automation.deleteRule(id).catch(() => null)));
-      setSelected(new Set());
+  const handleBulkDelete = async (ids: string[]) => {
+    const results = await Promise.allSettled(ids.map(id => api.automation.deleteRule(id)));
+    const failed = ids.filter((_, i) => results[i].status === 'rejected');
+    setSelected(new Set(failed));
+    if (failed.length) {
+      setError(`Could not delete ${failed.length} of ${ids.length} selected rules.`);
+    } else {
       setNotice({ kind: 'success', text: `${ids.length} rule${ids.length > 1 ? 's' : ''} deleted.` });
-      loadRules();
-    } catch (err) {
-      console.error('[Automation] bulk delete failed:', err);
-      setError('Failed to delete rules.');
     }
+    void loadRules();
   };
 
   /* ── Tasks: CRUD ── */
@@ -936,11 +923,6 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
           <div className="portal-panel p-4 space-y-4 lg:sticky lg:top-4">
             <h4 className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Rule details</h4>
             <div>
-              <label className={labelCls}>Rule name</label>
-              <input value={ruleForm.name} onChange={e => setRuleForm({ ...ruleForm, name: e.target.value })}
-                placeholder="e.g. Auto-create incident on deploy failure" className={inputCls} />
-            </div>
-            <div>
               <label className={labelCls}>Rule ID</label>
               <div className="flex items-center justify-between bg-white/[0.02] border border-white/[0.07] rounded-lg py-2 px-2.5">
                 <span className="text-[11px] font-mono text-zinc-300">#{editingRule ? editingRule.id.slice(0, 8) : autoref(ruleForm)}</span>
@@ -1111,11 +1093,6 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
           <div className="portal-panel p-4 space-y-4 lg:sticky lg:top-4">
             <h4 className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Task details</h4>
             <div>
-              <label className={labelCls}>Task name</label>
-              <input value={taskForm.name} onChange={e => setTaskForm({ ...taskForm, name: e.target.value })}
-                placeholder="e.g. Daily deployment digest" className={inputCls} />
-            </div>
-            <div>
               <label className={labelCls}>Task ID</label>
               <div className="flex items-center justify-between bg-white/[0.02] border border-white/[0.07] rounded-lg py-2 px-2.5">
                 <span className="text-[11px] font-mono text-zinc-300">#{editingTask ? editingTask.id.slice(0, 8) : 'new-task'}</span>
@@ -1241,7 +1218,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
 
   const toolbar = (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="flex items-center gap-2 flex-1 min-w-[220px] bg-white/[0.03] border border-white/[0.07] rounded-lg px-3 py-2">
+      <div className="inline-field min-w-[220px] flex-1">
         <Search size={13} className="text-zinc-500" />
         <input
           value={query}
@@ -1409,7 +1386,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
         <button onClick={() => openEditTask(task)} className="flex-1 min-w-0 text-left">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-semibold text-zinc-100 truncate">{task.name}</span>
-            <span className="text-[10px] font-mono text-zinc-500 bg-white/[0.03] border border-white/[0.07] px-2 py-0.5 rounded-full">{task.cron_expression}</span>
+            <span className="text-[10px] font-mono text-zinc-500 bg-white/[0.03] border border-white/[0.07] px-2 py-0.5 rounded-full" title={cronLabel(task.cron_expression)}>{task.cron_expression}</span>
           </div>
           <p className="text-[11px] text-zinc-500 truncate mt-0.5">
             {task.description || meta.label}
@@ -1457,7 +1434,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
   };
 
   const listContent = (() => {
-    if (loading) return <SkeletonRows />;
+    if (loading && listEmpty) return <SkeletonRows />;
     if (listEmpty) return emptyState(activeTab, activeTab === 'rules' ? openCreateRule : openCreateTask);
     if (listFilteredEmpty) return noMatches();
     return (
@@ -1469,6 +1446,17 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
 
   return (
     <div className="space-y-6">
+      {confirm && (
+        <ConfirmDialog open title={confirm.title} message={confirm.message}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            setConfirm(null);
+            if (confirm.kind === 'delete-task') void handleDeleteTask(confirm.payload);
+            else if (confirm.kind === 'delete-rule') void handleDeleteRule(confirm.payload);
+            else void handleBulkDelete(confirm.payload);
+          }}
+        />
+      )}
       {/* Page header */}
       <div className="portal-heading">
         <div>
@@ -1479,8 +1467,8 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
           </h3>
           <p className="text-xs text-zinc-400 mt-1">
             {activeTab === 'rules'
-              ? 'React to platform events with WHEN → IF → THEN workflows.'
-              : 'Run recurring automations on a schedule.'}
+              ? (ruleStats.total ? `${ruleStats.enabled} of ${ruleStats.total} rule${ruleStats.total === 1 ? '' : 's'} enabled · ${ruleStats.runs} runs` : 'Choose an event and the action it triggers.')
+              : (taskStats.total ? `${taskStats.active} of ${taskStats.total} task${taskStats.total === 1 ? '' : 's'} enabled` : 'Schedule health checks, syncs, and reports.')}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1491,7 +1479,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
                 : 'bg-amber-500/[0.06] border-amber-500/20 text-amber-300'
             }`}>
               <ServerCog size={13} />
-              {scheduler === null ? 'Scheduler state unknown'
+              {scheduler === null ? 'Checking scheduler…'
                 : scheduler.available && scheduler.running !== false ? `Scheduler live · ${scheduler.jobs ?? 0} jobs`
                 : 'Scheduler offline'}
               {scheduler?.available && scheduler.running !== false && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
@@ -1535,7 +1523,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
                 kind: 'bulk-rules',
                 title: 'Delete selected rules?',
                 message: `Delete ${selected.size} rule${selected.size > 1 ? 's' : ''}? This cannot be undone.`,
-                payload: null,
+                payload: [...selected],
               })}
               className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/15 transition-colors"
             >

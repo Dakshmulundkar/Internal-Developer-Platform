@@ -6,9 +6,6 @@ import { Terminal, Lock, Mail, User, Loader2, Sun, Moon, Monitor, Eye, EyeOff } 
 import { SiGithub, SiOpenai } from 'react-icons/si';
 import './Login.css';
 
-const portal = 'https://aetheridp.onrender.com';
-const pendingAttempt = 'aether_chatgpt_attempt';
-
 export const Login: React.FC = () => {
   const { loginUser, theme, setTheme } = usePlatform();
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
@@ -21,46 +18,21 @@ export const Login: React.FC = () => {
   const [githubLoading, setGithubLoading] = useState(false);
   const [chatgptLoading, setChatgptLoading] = useState(false);
   const [chatgptAvailable, setChatgptAvailable] = useState(false);
-  const [companionLink, setCompanionLink] = useState('');
-  const useCompanion = window.location.origin === portal;
-
   // Show "Continue with ChatGPT" only when the local backend exposes it.
   useEffect(() => {
-    if (!isApiAvailable() || useCompanion) return;
+    if (!import.meta.env.DEV || !isApiAvailable()) return;
     let cancelled = false;
     api.chatgpt.availability()
       .then(res => { if (!cancelled) setChatgptAvailable(Boolean(res.available)); })
       .catch(() => { if (!cancelled) setChatgptAvailable(false); });
     return () => { cancelled = true; };
-  }, [useCompanion]);
+  }, []);
 
   // ── Handle OAuth callbacks (GitHub + ChatGPT) ──────────────────────────────
   useEffect(() => {
     // Hash-based callback: http://localhost:5173/#/auth/github/success?token=...
     const hash = window.location.hash; // e.g. "#/auth/github/success?token=..."
-    if (useCompanion && hash.startsWith('#/auth/companion?')) {
-      const params = new URLSearchParams(hash.slice(hash.indexOf('?') + 1));
-      window.history.replaceState({}, '', '/');
-      const [expected, expires] = (sessionStorage.getItem(pendingAttempt) || '').split('.');
-      sessionStorage.removeItem(pendingAttempt);
-      if (!expected || params.get('attempt') !== expected || !(Number(expires) > Date.now())) {
-        setError('This sign-in expired. Start again in this tab.');
-        return;
-      }
-      const token = params.get('token');
-      if (!token) {
-        setError(params.get('error') === 'cancelled' ? 'ChatGPT sign-in cancelled.' :
-          'ChatGPT sign-in failed. If this email already uses another sign-in method, use that method.');
-        return;
-      }
-      // Restore through the existing, server-validated /auth/me boot path.
-      localStorage.removeItem('idp_user');
-      localStorage.removeItem('idp_refresh_token');
-      localStorage.setItem('idp_jwt', token);
-      window.location.replace('/');
-      return;
-    }
-    if (!useCompanion && hash.startsWith('#/auth/chatgpt/success')) {
+    if (hash.startsWith('#/auth/chatgpt/success')) {
       const queryStr = hash.includes('?') ? hash.split('?')[1] : '';
       const params = new URLSearchParams(queryStr);
 
@@ -129,18 +101,6 @@ export const Login: React.FC = () => {
 
   // ── ChatGPT OAuth — local-only, redirects through the backend ─────────────
   const handleChatGPTLogin = () => {
-    if (useCompanion) {
-      if (companionLink) {
-        setCompanionLink('');
-        sessionStorage.removeItem(pendingAttempt);
-        return;
-      }
-      const attempt = Array.from(crypto.getRandomValues(new Uint8Array(32)),
-        byte => byte.toString(16).padStart(2, '0')).join('');
-      sessionStorage.setItem(pendingAttempt, attempt + '.' + (Date.now() + 600_000));
-      setCompanionLink('http://127.0.0.1:8012/login?attempt=' + attempt);
-      return;
-    }
     if (!isApiAvailable()) {
       setError('Backend unreachable. Start the API server and try again.');
       return;
@@ -237,19 +197,10 @@ export const Login: React.FC = () => {
           <button className="provider-button" onClick={handleGithubLogin} disabled={loading}>
             <SiGithub aria-hidden="true" size={20} /> Continue with GitHub
           </button>
-          {(chatgptAvailable || useCompanion) && (
-            <button className="provider-button" data-oai-siwc-button="" onClick={handleChatGPTLogin}
-              aria-expanded={useCompanion ? Boolean(companionLink) : undefined} disabled={loading}>
+          {chatgptAvailable && (
+            <button className="provider-button" data-oai-siwc-button="" onClick={handleChatGPTLogin} disabled={loading}>
               <SiOpenai aria-hidden="true" size={21} /> Continue with ChatGPT
             </button>
-          )}
-          {companionLink && (
-            <div className="companion-help">
-              <strong>Use ChatGPT on this computer</strong>
-              <p>Start the local companion with <code>npm run chatgpt</code> in your configured Aether project.
-                Keep it running while you sign in. Your ChatGPT credentials stay on this device.</p>
-              <a href={companionLink} referrerPolicy="origin">Open local companion →</a>
-            </div>
           )}
 
           <div className="auth-divider">or continue with email</div>

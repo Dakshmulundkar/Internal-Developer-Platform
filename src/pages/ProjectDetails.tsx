@@ -45,7 +45,7 @@ export const ProjectDetails: React.FC = () => {
   const {
     activeProjectId, projects, deployments, incidents, navigateTo,
     monitoringAlerts, teamMembers, addTeamMember, removeTeamMember,
-    updateTeamMemberRole, user, auditLogs, sentryIssues
+    updateTeamMemberRole, user, sentryIssues
   } = usePlatform();
 
   const [activeTab, setActiveTab] = useState<ProjectTab>('overview');

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { isApiAvailable, api } from '../services/api';
-import { Search, X, AlertCircle, Rocket, Folder, RotateCcw, Loader } from 'lucide-react';
+import { Search, type LucideIcon, AlertCircle, Rocket, Folder, RotateCcw, Loader } from 'lucide-react';
 
 interface SearchResult {
   type: string;
@@ -15,7 +15,7 @@ interface SearchResult {
   [key: string]: unknown;
 }
 
-const TYPE_ICONS: Record<string, React.FC<{ size?: number; className?: string }>> = {
+const TYPE_ICONS: Record<string, LucideIcon> = {
   incident: AlertCircle,
   deployment: Rocket,
   project: Folder,

@@ -1,9 +1,10 @@
+import { AccountAvatar } from '../components/AccountAvatar';
 import { SiGithub, SiOpenai } from 'react-icons/si';
 import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { isApiAvailable } from '../services/api';
 import {
-  Shield, Bell, User, CheckCircle, RefreshCw, Puzzle,
+  Shield, Bell, User, CheckCircle, Puzzle,
   AlertCircle, ExternalLink, X, Users, Mail, Search, ArrowLeft,
   Moon, Palette, KeyRound, Eye, Lock, Save, Sun, Monitor
 } from 'lucide-react';
@@ -45,7 +46,7 @@ export const Settings: React.FC = () => {
   const [chatgptAvailable, setChatgptAvailable] = useState(false);
 
   useEffect(() => {
-    if (!isApiAvailable()) return;
+    if (!import.meta.env.DEV || !isApiAvailable()) return;
     (async () => {
       try {
         const { api } = await import('../services/api');
@@ -135,13 +136,13 @@ export const Settings: React.FC = () => {
       id: 'providers',
       icon: <SiGithub size={20} className="text-zinc-300" />,
       title: 'Deployment Providers',
-      desc: 'Configure GitHub username, personal access token, and connect Vercel or Netlify for deployment status tracking.',
+      desc: 'Connect GitHub, Vercel, and Netlify to track builds.',
     },
     {
       id: 'plugins',
       icon: <Puzzle size={20} className="text-violet-400" />,
       title: 'Plugins',
-      desc: 'Add, remove, or configure observability plugins like Grafana, Datadog, and Sentry.',
+      desc: 'Manage Grafana, Datadog, Sentry, and other tools.',
       badge: pluginInstallations.length > 0 ? `${pluginInstallations.length}` : undefined,
       badgeColor: 'bg-violet-500/10 text-violet-400 border border-violet-500/20',
     },
@@ -155,7 +156,7 @@ export const Settings: React.FC = () => {
       id: 'appearance',
       icon: <Palette size={20} className="text-amber-400" />,
       title: 'Appearance',
-      desc: 'Customize theme and visual appearance of the interface.',
+      desc: 'Choose a light, dark, or system theme.',
     },
     {
       id: 'account',
@@ -320,7 +321,7 @@ export const Settings: React.FC = () => {
         return user ? (
           <div className="space-y-5">
             <div className="flex items-center gap-5">
-              <img src={user.avatarUrl} alt="" className="w-14 h-14 rounded-full border border-white/[0.06]" />
+              <AccountAvatar name={user.name} url={user.avatarUrl} size={56} />
               <div className="space-y-1.5">
                 <div className="text-zinc-200 font-semibold text-sm">{user.name}</div>
                 <div className="text-zinc-400 text-xs">{user.email}</div>
@@ -524,8 +525,8 @@ export const Settings: React.FC = () => {
       {/* Header row */}
       <div className="portal-heading">
         <div>
-          <h3 className="text-lg font-bold text-white tracking-tight">Manage Settings</h3>
-          <p className="text-[11px] text-zinc-500 mt-0.5">Configure your Aether IDP instance.</p>
+          <h3 className="text-lg font-bold text-white tracking-tight">Workspace settings</h3>
+          <p className="text-[11px] text-zinc-500 mt-0.5">Manage your account, providers, and access.</p>
         </div>
         <div className="relative">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
@@ -540,7 +541,7 @@ export const Settings: React.FC = () => {
         </div>
       </div>
 
-      {/* System Configuration */}
+      {/* General */}
       {filteredSystem.length > 0 && (
         <div>
           <h4 className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-3">System Configuration</h4>
@@ -691,7 +692,7 @@ interface TeamSectionProps {
     id: string; userId: string; name: string; email: string;
     role: ProjectRole; projectId: string; status?: string; addedAt: string;
   }>;
-  addTeamMember: (member: any) => Promise<void>;
+  addTeamMember: ReturnType<typeof usePlatform>['addTeamMember'];
   removeTeamMember: (id: string) => void;
   updateTeamMemberRole: (id: string, role: ProjectRole) => void;
 }

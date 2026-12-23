@@ -1,3 +1,4 @@
+import { WorkspaceMetrics } from '../components/WorkspaceMetrics';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { timeAgo } from '../hooks/useDragReorder';
@@ -609,7 +610,6 @@ function BuildRow({ deployment, activeRollbacks, expanded, onToggle, onRollback,
 export const PipelineCenter: React.FC = () => {
   const {
     projects, deployments, rollbackOperations, refreshData,
-    navigateTo,
   } = usePlatform();
 
   const [filters, setFilters] = useState<{ q: string; status: string; platform: string }>({ q: '', status: 'all', platform: 'all' });
@@ -644,25 +644,32 @@ export const PipelineCenter: React.FC = () => {
   const total = deployments.length;
   const successCount = deployments.filter(d => d.status === 'ready').length;
   const failedCount = deployments.filter(d => d.status === 'failed').length;
-  const runningCount = deployments.filter(d => d.status === 'building').length;
   const successRate = total > 0 ? Math.round((successCount / total) * 100) : 0;
   const avgDur = deployments.length
     ? deployments.reduce((acc, d) => acc + (d.durationMs || 0), 0) / deployments.length
     : 0;
 
   const trend = useMemo(() => {
-    const days = trendRange;
-    const slots: { key: string; label: string; success: number; failed: number }[] = [];
-    const now = new Date();
-    for (let i = days - 1; i >= 0; i--) {
-      const d = new Date(now);
-      d.setHours(0, 0, 0, 0);
-      d.setDate(d.getDate() - i);
-      slots.push({ key: d.toISOString().slice(0, 10), label: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), success: 0, failed: 0 });
+    // Use the same local clock for labels and events, including around midnight.
+    const hourly = trendRange === 1;
+    const count = hourly ? 24 : trendRange;
+    const end = new Date();
+    end.setMinutes(0, 0, 0);
+    const label = new Intl.DateTimeFormat('en-US', hourly
+      ? { hour: 'numeric' } : { month: 'short', day: 'numeric' });
+    function bucket(date: Date) {
+      if (hourly) return Math.ceil((end.getTime() - date.getTime()) / 3_600_000);
+      return (Date.UTC(end.getFullYear(), end.getMonth(), end.getDate())
+        - Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())) / 86_400_000;
     }
+    const slots = Array.from({ length: count }, (_, i) => {
+      const date = new Date(end);
+      if (hourly) date.setTime(end.getTime() - (count - 1 - i) * 3_600_000);
+      else date.setDate(end.getDate() - (count - 1 - i));
+      return { label: label.format(date), success: 0, failed: 0 };
+    });
     for (const d of deployments) {
-      const key = (d.createdAt || '').slice(0, 10);
-      const slot = slots.find(s => s.key === key);
+      const slot = slots[count - 1 - bucket(new Date(d.createdAt))];
       if (!slot) continue;
       if (d.status === 'ready') slot.success++;
       else if (d.status === 'failed') slot.failed++;
@@ -688,37 +695,32 @@ export const PipelineCenter: React.FC = () => {
 
   /* ── per-service insights (replaces the environment matrix) ── */
   const insights = useMemo(
-    () => projects.map(p => {
-      const builds = sorted.filter(d => d.projectId === p.id);
-      const ok = builds.filter(d => d.status === 'ready').length;
-      const avg = builds.length
-        ? builds.reduce((acc, d) => acc + (d.durationMs || 0), 0) / builds.length
-        : 0;
-      return {
-        project: p, builds, count: builds.length,
-        rate: builds.length ? Math.round((ok / builds.length) * 100) : 0,
-        avgDur: avg,
-        latest: builds[0] || null,
-      };
-    }),
+    () => {
+      const grouped = new Map<string, Deployment[]>();
+      for (const deployment of sorted) {
+        const rows = grouped.get(deployment.projectId) ?? [];
+        rows.push(deployment);
+        grouped.set(deployment.projectId, rows);
+      }
+      return projects.map(p => {
+        const builds = grouped.get(p.id) ?? [];
+        const ok = builds.filter(d => d.status === 'ready').length;
+        const avg = builds.length
+          ? builds.reduce((acc, d) => acc + (d.durationMs || 0), 0) / builds.length
+          : 0;
+        return {
+          project: p, builds, count: builds.length,
+          rate: builds.length ? Math.round((ok / builds.length) * 100) : 0,
+          avgDur: avg,
+          latest: builds[0] || null,
+        };
+      });
+    },
     [projects, sorted],
   );
 
   /* ── reset paging when filters change ── */
   useEffect(() => { setShown(20); }, [filters]);
-
-  /* close trend range dropdown on outside click */
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      const menu = document.getElementById('trend-range-menu');
-      const btn = menu?.previousElementSibling;
-      if (menu && !menu.contains(e.target as Node) && btn && !btn.contains(e.target as Node)) {
-        menu.classList.add('hidden');
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
 
   /* ── toast autodismiss ── */
   useEffect(() => {
@@ -747,7 +749,7 @@ export const PipelineCenter: React.FC = () => {
       const pipe = res.pipeline || { path: 'ci.yml', job_count: 0, step_count: 0 };
       showToast('success',
         `Build queued from ${pipe.path} — ${pipe.job_count} job${pipe.job_count === 1 ? '' : 's'}, ` +
-        `${pipe.step_count} steps. Watch Queue & Executors.`);
+        `${pipe.step_count} steps. Watch Queue & executors.`);
       await refreshData();
       // Poll while the background run progresses (queued → building → stopped).
       for (let i = 0; i < 15; i++) {
@@ -789,13 +791,7 @@ export const PipelineCenter: React.FC = () => {
     }
   };
 
-  const metrics: Array<{ label: string; value: string; icon: LucideIcon; color: string; pulse?: boolean }> = [
-    { label: 'Total Builds', value: String(total), icon: Activity, color: 'text-white' },
-    { label: 'Passing', value: String(successCount), icon: CheckCircle2, color: 'text-emerald-400' },
-    { label: 'Failed', value: String(failedCount), icon: XCircle, color: 'text-red-400' },
-    { label: 'Success Rate', value: `${successRate}%`, icon: ShieldCheck, color: successRate >= 90 ? 'text-emerald-400' : successRate >= 70 ? 'text-amber-400' : 'text-red-400' },
-    { label: 'Avg Duration', value: fmtDur(avgDur), icon: Clock3, color: 'text-zinc-300' },
-  ];
+  const chooseStatus = (status: string) => setFilters(f => ({ ...f, status }));
 
   return (
     <div className="space-y-6">
@@ -811,16 +807,13 @@ export const PipelineCenter: React.FC = () => {
         </div>
       )}
 
-      {/* Header */}
-      <div className="portal-heading">
-        <div>
-          <h3 className="text-sm font-semibold text-white tracking-wide flex items-center gap-2">
-            <Layers size={15} className="text-blue-400" /> Pipeline Center
-            <span className="text-[9px] font-mono text-zinc-500 bg-white/[0.04] border border-white/[0.06] px-2 py-0.5 rounded-full">CI/CD</span>
-          </h3>
-          <p className="text-[11px] text-zinc-500 mt-0.5">
-            Multi-platform build orchestration, executors, and recovery operations across services.
-          </p>
+      <div className="portal-heading pipeline-tools">
+        <div className="portal-segments" aria-label="Build trend range">
+          {TREND_RANGES.map(r => (
+            <button key={r.days} aria-pressed={trendRange === r.days} onClick={() => setTrendRange(r.days)}>
+              {r.label}
+            </button>
+          ))}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -866,25 +859,13 @@ export const PipelineCenter: React.FC = () => {
         </div>
       </div>
 
-      {/* Metrics */}
-      <div className="pipeline-metrics grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
-        {metrics.map((m, i) => {
-          const Icon = m.icon;
-          return (
-            <div
-              key={m.label}
-              className="group portal-panel p-4"
-              style={{ animationDelay: `${i * 40}ms` }}
-            >
-              <div className="flex flex-col-reverse items-start gap-2 mb-1">
-                <span className="text-xs text-zinc-200">{m.label}</span>
-                <Icon size={14} className={`${m.color}${m.pulse ? ' animate-pulse' : ''}`} />
-              </div>
-              <div className="text-xl font-semibold text-white">{m.value}</div>
-            </div>
-          );
-        })}
-      </div>
+      <WorkspaceMetrics label="Build history" items={[
+        { label: 'All builds', value: total, icon: Layers, selected: filters.status === 'all', choose: () => chooseStatus('all') },
+        { label: 'Passed', value: successCount, tone: 'positive', icon: CheckCircle2, selected: filters.status === 'ready', choose: () => chooseStatus('ready') },
+        { label: 'Failed', value: failedCount, tone: 'negative', icon: XCircle, selected: filters.status === 'failed', choose: () => chooseStatus('failed') },
+        { label: 'Success rate', value: total ? successRate + '%' : '—', tone: 'violet', icon: ShieldCheck },
+        { label: 'Avg. duration', value: total ? fmtDur(avgDur) : '—', icon: Clock3 },
+      ]} />
 
       {/* Trend + Queue */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
@@ -895,37 +876,12 @@ export const PipelineCenter: React.FC = () => {
               <div className="w-6 h-6 rounded-md bg-white/[0.04] border border-white/[0.06] flex items-center justify-center text-zinc-400">
                 <TrendingUp size={13} />
               </div>
-              <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">Build Trend</h4>
-              <span className="text-[10px] font-mono text-zinc-500">all pipelines</span>
+              <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">Build activity</h4>
+              <span className="trend-caption">{TREND_RANGES.find(r => r.days === trendRange)?.label}</span>
             </div>
-            <div className="flex items-center gap-3">
-              <div className="relative">
-                <button
-                  onClick={() => {
-                    const el = document.getElementById('trend-range-menu');
-                    if (el) el.classList.toggle('hidden');
-                  }}
-                  className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400 bg-white/[0.04] border border-white/[0.08] rounded-md px-2 py-1 hover:bg-white/[0.06] transition-colors cursor-pointer"
-                >
-                  {TREND_RANGES.find(r => r.days === trendRange)?.label}
-                  <ChevronDown size={10} />
-                </button>
-                <div id="trend-range-menu" className="hidden absolute left-0 sm:left-auto sm:right-0 top-full mt-1 bg-[#1a1a24] border border-white/[0.08] rounded-lg shadow-xl z-50 py-1 min-w-[100px]">
-                  {TREND_RANGES.map(r => (
-                    <button
-                      key={r.days}
-                      onClick={() => { setTrendRange(r.days); document.getElementById('trend-range-menu')?.classList.add('hidden'); }}
-                      className={`w-full text-left px-3 py-1.5 text-[11px] font-mono transition-colors cursor-pointer ${
-                        trendRange === r.days ? 'text-blue-400 bg-blue-500/10' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
-                      }`}
-                    >
-                      {r.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+            <div>
               <div className="flex gap-3 text-[10px] font-mono">
-                <span className="flex items-center gap-1 text-emerald-400"><span className="w-2 h-2 rounded-full bg-emerald-400"></span>Passed</span>
+                <span className="flex items-center gap-1 text-violet-400"><span className="w-2 h-2 rounded-full bg-[var(--violet)]"></span>Passed</span>
                 <span className="flex items-center gap-1 text-red-400"><span className="w-2 h-2 rounded-full bg-red-400"></span>Failed</span>
               </div>
             </div>
@@ -934,16 +890,16 @@ export const PipelineCenter: React.FC = () => {
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={trend} margin={{ top: 5, right: 5, left: -25, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--stroke)" vertical={false} />
-                <XAxis dataKey="label" stroke="var(--dim)" fontSize={11} tickLine={false} interval={1} />
-                <YAxis stroke="var(--dim)" fontSize={11} tickLine={false} allowDecimals={false} />
+                <XAxis dataKey="label" stroke="var(--dim)" fontSize={11} tickLine={false} minTickGap={22} axisLine={false} />
+                <YAxis stroke="var(--dim)" fontSize={11} axisLine={false} tickLine={false} allowDecimals={false} />
                 <Tooltip
                   contentStyle={{ backgroundColor: 'var(--panel)', borderColor: 'var(--stroke)', borderRadius: '8px' }}
                   labelStyle={{ color: 'var(--ink)', fontSize: '11px' }}
                   itemStyle={{ color: '#a1a1aa', fontSize: '11px' }}
                   cursor={{ fill: 'rgba(255,255,255,0.03)' }}
                 />
-                <Bar dataKey="success" name="Passed" stackId="a" fill="#34d399" barSize={12} />
-                <Bar dataKey="failed" name="Failed" stackId="a" fill="#f87171" barSize={12} radius={[3, 3, 0, 0]} />
+                <Bar dataKey="success" name="Passed" stackId="a" fill="var(--violet)" maxBarSize={26} isAnimationActive={false} radius={[3, 3, 0, 0]} />
+                <Bar dataKey="failed" name="Failed" stackId="a" fill="var(--negative)" maxBarSize={26} isAnimationActive={false} radius={[3, 3, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -957,7 +913,7 @@ export const PipelineCenter: React.FC = () => {
           <div className="space-y-1.5 mb-4">
             {queue.length === 0 ? (
               <div className="text-[11px] text-zinc-600 text-center py-2.5 border border-dashed border-white/[0.06] rounded-lg">
-                Queue is empty
+                No builds waiting
               </div>
             ) : (
               queue.map(d => (
@@ -1012,7 +968,7 @@ export const PipelineCenter: React.FC = () => {
       <div className="portal-panel p-5">
         <SectionTitle
           icon={Terminal}
-          title="Build History"
+          title="Build history"
           sub={`${visible.length} shown`}
         />
 
