@@ -494,7 +494,8 @@ def exchange_code(
     _write_json(_credential_path(), credential)
     _models_cache.clear()
     # `flow` is returned transiently for the router; it is not persisted.
-    return {**credential, "flow": str(pending.get("purpose") or "connect")}
+    return {**credential, "flow": str(pending.get("purpose") or "connect"),
+            "verified_email": claims.get("email_verified") is True and bool(claims.get("email"))}
 
 
 def _refresh_locked(force: bool) -> str:

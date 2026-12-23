@@ -16,9 +16,12 @@ if (!python) {
   process.exit(1);
 }
 
+const companion = process.argv.includes("--chatgpt");
 const child = spawn(
   python,
-  ["-m", "uvicorn", "main:app", "--reload", "--port", "8001"],
+  companion
+    ? ["-m", "uvicorn", "chatgpt_portal:app", "--host", "127.0.0.1", "--port", "8012", "--no-access-log", "--no-proxy-headers"]
+    : ["-m", "uvicorn", "main:app", "--reload", "--port", "8001"],
   { cwd: path.join(root, "backend"), stdio: "inherit" },
 );
 
