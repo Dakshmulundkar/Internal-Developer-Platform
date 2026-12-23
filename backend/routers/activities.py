@@ -35,7 +35,7 @@ def _assert_owns(entity_type: str, entity_id: str, user_id: str):
 
 
 @router.get("/{entity_type}/{entity_id}")
-async def get_activity(
+def get_activity(
     entity_type: str,
     entity_id: str,
     limit: int = Query(30, ge=1, le=100),
@@ -58,7 +58,7 @@ async def get_activity(
 
 
 @router.get("/{entity_type}/{entity_id}/count")
-async def activity_count(
+def activity_count(
     entity_type: str,
     entity_id: str,
     current_user=Depends(get_current_user),
@@ -68,6 +68,7 @@ async def activity_count(
     res = (
         supabase.table("entity_activities")
         .select("id", count="exact")
+        .limit(1)
         .eq("entity_type", entity_type)
         .eq("entity_id", entity_id)
         .execute()

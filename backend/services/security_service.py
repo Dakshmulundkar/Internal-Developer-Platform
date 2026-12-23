@@ -12,7 +12,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from database import supabase
+from database import select_projected, supabase
 from dependencies import get_user_project_ids
 
 logger = logging.getLogger(__name__)
@@ -249,19 +249,21 @@ class SecurityTriageService:
 
         since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
-        query = (
-            supabase.table("incidents")
-            .select("*")
-            .in_("project_id", project_ids)
-            .eq("source", "security_triage")
-            .gte("created_at", since)
-        )
-        if project_id and project_id in project_ids:
-            query = query.eq("project_id", project_id)
-        if service_id:
-            query = query.eq("service_id", service_id)
+        def fetch(fields):
+            query = (
+                supabase.table("incidents")
+                .select(fields)
+                .in_("project_id", project_ids)
+                .eq("source", "security_triage")
+                .gte("created_at", since)
+            )
+            if project_id and project_id in project_ids:
+                query = query.eq("project_id", project_id)
+            if service_id:
+                query = query.eq("service_id", service_id)
+            return query.execute()
 
-        res = query.execute()
+        res = select_projected(fetch, "severity,status,security_metadata,service_id,created_at,resolved_at")
         incidents = list(res.data or [])
 
         by_severity: Dict[str, int] = {}

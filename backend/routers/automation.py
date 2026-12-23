@@ -41,7 +41,7 @@ def _user_project_ids(user_id: str) -> list[str]:
 
 
 @router.get("/rules")
-async def list_rules(trigger_type: str = None, current_user=Depends(get_current_user)):
+def list_rules(trigger_type: str = None, current_user=Depends(get_current_user)):
     """List automation rules owned by the current user."""
     user_id = str(current_user.id)
     query = supabase.table("automation_rules").select("*").eq("owner_id", user_id)
@@ -52,7 +52,7 @@ async def list_rules(trigger_type: str = None, current_user=Depends(get_current_
 
 
 @router.post("/rules", status_code=status.HTTP_201_CREATED)
-async def create_rule(body: AutomationRuleIn, current_user=Depends(get_current_user)):
+def create_rule(body: AutomationRuleIn, current_user=Depends(get_current_user)):
     """Create a new automation rule."""
     user_id = str(current_user.id)
     if body.project_id and body.project_id not in _user_project_ids(user_id):
@@ -70,7 +70,7 @@ async def create_rule(body: AutomationRuleIn, current_user=Depends(get_current_u
 
 
 @router.patch("/rules/{rule_id}")
-async def update_rule(rule_id: str, body: AutomationRuleUpdate, current_user=Depends(get_current_user)):
+def update_rule(rule_id: str, body: AutomationRuleUpdate, current_user=Depends(get_current_user)):
     """Update an automation rule."""
     user_id = str(current_user.id)
     rule = supabase.table("automation_rules").select("*").eq("id", rule_id).execute()
@@ -88,7 +88,7 @@ async def update_rule(rule_id: str, body: AutomationRuleUpdate, current_user=Dep
 
 
 @router.delete("/rules/{rule_id}")
-async def delete_rule(rule_id: str, current_user=Depends(get_current_user)):
+def delete_rule(rule_id: str, current_user=Depends(get_current_user)):
     """Delete an automation rule."""
     user_id = str(current_user.id)
     rule = supabase.table("automation_rules").select("*").eq("id", rule_id).execute()
@@ -101,7 +101,7 @@ async def delete_rule(rule_id: str, current_user=Depends(get_current_user)):
 
 
 @router.get("/executions")
-async def list_executions(limit: int = Query(50, ge=1, le=200), current_user=Depends(get_current_user)):
+def list_executions(limit: int = Query(50, ge=1, le=200), current_user=Depends(get_current_user)):
     """List recent executions for the user's rules."""
     user_id = str(current_user.id)
     rule_ids = [

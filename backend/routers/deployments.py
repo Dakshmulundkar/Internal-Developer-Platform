@@ -6,11 +6,13 @@ import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 
 from config import settings
-from database import supabase
+from database import execute_async, select_projected, supabase
 from dependencies import get_current_user, get_user_project_ids
 from models.deployment import DeploymentResponse
+from pagination import PageLimit, PageOffset, paginate
 from services import netlify_service, vercel_service
 from validators import is_valid_uuid
 
@@ -20,6 +22,10 @@ router = APIRouter()
 # Pause between dry-run stage transitions (patched to 0 in tests).
 STEP_DELAY_S = 4
 
+# Do not fetch the potentially large logs/stages JSON that this response
+# model already excludes on both list and detail responses.
+_LIST_FIELDS = ",".join(DeploymentResponse.model_fields)
+
 
 def _user_project_ids(user_id: str) -> list[str]:
     # Delegate to shared helper in dependencies.py
@@ -27,52 +33,52 @@ def _user_project_ids(user_id: str) -> list[str]:
 
 
 @router.get("", response_model=list[DeploymentResponse])
-async def list_deployments(project_id: str = None, current_user=Depends(get_current_user)):
+def list_deployments(
+    project_id: str = None, current_user=Depends(get_current_user),
+    limit: PageLimit = None, offset: PageOffset = 0,
+):
     """Return deployments belonging to the authenticated user's projects."""
     user_id = str(current_user.id)
     project_ids = _user_project_ids(user_id)
     if not project_ids:
         return []
 
-    query = supabase.table("deployments").select("*").in_("project_id", project_ids)
-    if project_id:
-        if is_valid_uuid(project_id):
-            query = query.eq("project_id", project_id)
-        else:
-            p_res = supabase.table("projects").select("id").eq("name", project_id).in_("id", project_ids).execute()
-            if p_res.data:
-                query = query.eq("project_id", p_res.data[0]["id"])
-            else:
-                return []
-    res = query.order("created_at", desc=True).execute()
-    existing_deployments = res.data or []
+    if project_id and not is_valid_uuid(project_id):
+        p_res = supabase.table("projects").select("id").eq("name", project_id).in_("id", project_ids).execute()
+        if not p_res.data:
+            return []
+        project_id = p_res.data[0]["id"]
 
-    # If no deployments exist in DB, don't fabricate fake records.
-    # Real deployments come from provider sync (/sync/{project_id}) or webhooks.
-    return existing_deployments
+    def fetch(fields):
+        query = supabase.table("deployments").select(fields).in_("project_id", project_ids)
+        if project_id:
+            query = query.eq("project_id", project_id)
+        return paginate(query.order("created_at", desc=True), limit, offset).execute()
+
+    res = select_projected(fetch, _LIST_FIELDS)
+    return res.data or []
 
 
 @router.get("/{deployment_id}", response_model=DeploymentResponse)
-async def get_deployment(deployment_id: str, current_user=Depends(get_current_user)):
+def get_deployment(deployment_id: str, current_user=Depends(get_current_user)):
     """Fetch deployment by internal UUID or external_event_id."""
     project_ids = _user_project_ids(str(current_user.id))
     if not project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deployment not found")
 
-    if is_valid_uuid(deployment_id):
-        res = supabase.table("deployments").select("*").eq("id", deployment_id).in_("project_id", project_ids).execute()
-    else:
-        res = supabase.table("deployments").select("*").eq("external_event_id", deployment_id).in_("project_id", project_ids).execute()
+    key = "id" if is_valid_uuid(deployment_id) else "external_event_id"
+    res = select_projected(
+        lambda fields: supabase.table("deployments").select(fields).eq(key, deployment_id)
+        .in_("project_id", project_ids).execute(),
+        _LIST_FIELDS,
+    )
 
     if not res.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deployment not found")
     return res.data[0]
 
 
-@router.get("/sync/{project_id}")
-async def sync_deployments(project_id: str, current_user=Depends(get_current_user)):
-    """Fetch latest deployments from provider or live endpoint and upsert them into Supabase."""
-    user_id = str(current_user.id)
+def _sync_target(project_id: str, user_id: str):
     project_ids = _user_project_ids(user_id)
     if not project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
@@ -103,6 +109,40 @@ async def sync_deployments(project_id: str, current_user=Depends(get_current_use
     token = getattr(settings, "VERCEL_API_TOKEN", "") or vercel_pi.get("api_key_encrypted") or ""
     if "••••" in token:
         token = ""
+    return project_id, clean_selector, token
+
+
+def _upsert_deployments(rows: list[dict]) -> int:
+    """Batch provider rows while retaining partial success on invalid records."""
+    synced = 0
+    for start in range(0, len(rows), 100):
+        batch = rows[start:start + 100]
+        keys = {row.get("external_event_id") for row in batch}
+        # Mixed columns could null omitted values. A repeated conflict key
+        # cannot be updated twice by a single Postgres statement.
+        if (len(batch) > 1 and len(keys) == len(batch) and all(keys)
+                and all(row.keys() == batch[0].keys() for row in batch)):
+            try:
+                supabase.table("deployments").upsert(batch, on_conflict="external_event_id").execute()
+                synced += len(batch)
+                continue
+            except Exception as exc:
+                logger.warning("Deployment batch upsert failed, retrying individually: %s", exc)
+        for row in batch:
+            try:
+                supabase.table("deployments").upsert(row, on_conflict="external_event_id").execute()
+                synced += 1
+            except Exception as exc:
+                logger.warning("Upsert failed for deployment %s: %s", row.get("external_event_id"), exc)
+    return synced
+
+
+@router.get("/sync/{project_id}")
+async def sync_deployments(project_id: str, current_user=Depends(get_current_user)):
+    """Fetch latest deployments from provider and upsert them into Supabase."""
+    project_id, clean_selector, token = await run_in_threadpool(
+        _sync_target, project_id, str(current_user.id)
+    )
 
     deployments: list = []
 
@@ -114,14 +154,9 @@ async def sync_deployments(project_id: str, current_user=Depends(get_current_use
             logger.warning("Vercel API fetch failed for %s: %s", clean_selector, exc)
 
     # 2. No fallback fabrication — return whatever the provider actually returned
-    synced = 0
     for dep in deployments:
         dep["project_id"] = project_id
-        try:
-            supabase.table("deployments").upsert(dep, on_conflict="external_event_id").execute()
-            synced += 1
-        except Exception as exc:
-            logger.warning("Upsert failed for deployment %s: %s", dep.get("external_event_id"), exc)
+    synced = await run_in_threadpool(_upsert_deployments, deployments) if deployments else 0
 
     return {"synced": synced, "deployments": deployments}
 
@@ -195,7 +230,7 @@ async def _run_dry_build(deployment_id: str, project: dict, user_id: str,
     steps = pipeline.get("step_count", 0)
 
     await asyncio.sleep(STEP_DELAY_S)
-    _update_deployment(deployment_id, {
+    await run_in_threadpool(_update_deployment, deployment_id, {
         "status": "building",
         "stages": stages(["running", "pending", "pending", "pending"], [0, 0, 0, 0]),
         "logs": [f"[{stamp()}] Build dispatched from {path} ({jobs} jobs, {steps} steps).",
@@ -205,7 +240,7 @@ async def _run_dry_build(deployment_id: str, project: dict, user_id: str,
     # Real check 1: the pipeline file fetched and parsed just now.
     elapsed = int((time.time() - started) * 1000)
     await asyncio.sleep(STEP_DELAY_S)
-    _update_deployment(deployment_id, {
+    await run_in_threadpool(_update_deployment, deployment_id, {
         "stages": stages(["success", "running", "pending", "pending"], [elapsed, 0, 0, 0]),
         "logs": [f"[{stamp()}] Build dispatched from {path} ({jobs} jobs, {steps} steps).",
                  f"[{stamp()}] Runner picked up the job.",
@@ -228,7 +263,7 @@ async def _run_dry_build(deployment_id: str, project: dict, user_id: str,
                 f"Pipeline file {path} is valid ({jobs} jobs, {steps} steps). "
                 f"Nothing here is broken — this run simply has nowhere to push to.")
     total_ms = int((time.time() - started) * 1000)
-    _update_deployment(deployment_id, {
+    await run_in_threadpool(_update_deployment, deployment_id, {
         "status": "canceled",
         "duration_ms": total_ms,
         "error_message": note,
@@ -282,7 +317,7 @@ async def _dispatch_build_run(project: dict, user_id: str, pipeline: dict,
     }
     if preset:
         row.update({k: v for k, v in preset.items() if v is not None})
-    created = _insert_deployment(row)
+    created = await run_in_threadpool(_insert_deployment, row)
     if not created:
         return None
     schedule(_run_dry_build, created["id"], project, user_id, pipeline, provider_name)
@@ -302,10 +337,10 @@ async def dispatch_build(project_id: str, background_tasks: BackgroundTasks,
     from services.pipeline_file import PipelineFileError, fetch_definition
 
     user_id = str(current_user.id)
-    project_ids = _user_project_ids(user_id)
+    project_ids = await run_in_threadpool(_user_project_ids, user_id)
     if project_ids and project_id not in project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    proj_res = supabase.table("projects").select("*").eq("id", project_id).execute()
+    proj_res = await execute_async(supabase.table("projects").select("*").eq("id", project_id))
     if not proj_res.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
     project = proj_res.data[0]
@@ -316,7 +351,7 @@ async def dispatch_build(project_id: str, background_tasks: BackgroundTasks,
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="Project has no GitHub repository linked.")
 
-    token = _user_github_token(user_id)
+    token = await run_in_threadpool(_user_github_token, user_id)
     try:
         pipeline = await fetch_definition(owner, repo, branch, token)
     except PipelineFileError as exc:
@@ -343,7 +378,7 @@ async def dispatch_build(project_id: str, background_tasks: BackgroundTasks,
     except Exception as exc:
         logger.debug("Latest-commit lookup failed: %s", exc)
 
-    provider_name = _provider_connected(user_id)
+    provider_name = await run_in_threadpool(_provider_connected, user_id)
     created = await _dispatch_build_run(
         project, user_id, pipeline, commit, provider_name,
         background_tasks.add_task, f"manual-{project_id}-{int(time.time())}")

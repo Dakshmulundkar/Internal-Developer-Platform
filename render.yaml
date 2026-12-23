@@ -9,12 +9,18 @@ services:
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
-    plan: starter
+    plan: free
+    region: singapore
     healthCheckPath: /health
-    autoDeploy: true
+    autoDeployTrigger: "off"
     envVars:
       - key: ENVIRONMENT
         value: production
+      # Keep a single scheduler owner. Enable here only after handoff.
+      - key: AETHER_SCHEDULER_ENABLED
+        value: "false"
+      - key: CHATGPT_LOCAL_MODE
+        value: "false"
       - key: LOG_LEVEL
         value: INFO
       - key: SUPABASE_URL
@@ -25,7 +31,6 @@ services:
         sync: false
       - key: FERNET_KEY
         sync: false
-        required: true
       - key: CORS_ORIGINS
         sync: false
       - key: APP_FRONTEND_URL

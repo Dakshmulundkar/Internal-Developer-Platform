@@ -8,6 +8,7 @@ Production (FastAPI serves the built frontend too):
     uvicorn main:app --host 0.0.0.0 --port 8000 --workers 2
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 
 from config import collect_config_warnings, settings
@@ -41,16 +43,27 @@ for _cw in CONFIG_WARNINGS:
     logger.warning("Config: %s", _cw)
 
 
+_api_loop: asyncio.AbstractEventLoop | None = None
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Start in-process background services on boot."""
-    try:
-        from services.scheduler_service import start_scheduler
+    """Keep blocking scheduler work off the HTTP event loop."""
+    from database import close_supabase_pool
+    from services.scheduler_runtime import SchedulerRuntime
 
-        start_scheduler()
-    except Exception as exc:
-        logger.warning("Scheduler startup skipped: %s", exc)
-    yield
+    global _api_loop
+    _api_loop = asyncio.get_running_loop()
+    runtime = SchedulerRuntime() if settings.AETHER_SCHEDULER_ENABLED else None
+    if runtime is not None:
+        runtime.start()
+    try:
+        yield
+    finally:
+        if runtime is not None:
+            await asyncio.to_thread(runtime.stop)
+        await asyncio.to_thread(close_supabase_pool)
+        _api_loop = None
 
 
 # ── App ───────────────────────────────────────────────────────────────────────
@@ -106,6 +119,7 @@ async def security_headers(request: Request, call_next):
 from routers import ai  # noqa: E402
 from routers import audit  # noqa: E402
 from routers import auth  # noqa: E402
+from routers import chatgpt_local  # noqa: E402
 from routers import comments  # noqa: E402
 from routers import deployments  # noqa: E402
 from routers import incidents  # noqa: E402
@@ -132,6 +146,7 @@ from webhooks import netlify_webhook  # noqa: E402
 from webhooks import vercel_webhook  # noqa: E402
 
 app.include_router(auth.router, prefix="/auth", tags=["auth"])
+app.include_router(chatgpt_local.router, prefix="/auth/chatgpt", tags=["chatgpt-local"])
 app.include_router(projects.router, prefix="/projects", tags=["projects"])
 app.include_router(deployments.router, prefix="/deployments", tags=["deployments"])
 app.include_router(incidents.router, prefix="/incidents", tags=["incidents"])
@@ -205,7 +220,7 @@ async def _resolve_ws_user(token: str | None) -> str | None:
     resolved: str | None = None
     try:
         from database import get_auth_client
-        response = get_auth_client().auth.get_user(token)
+        response = await run_in_threadpool(lambda: get_auth_client().auth.get_user(token))
         user = response.user
         resolved = str(user.id) if user else None
     except Exception:
@@ -245,6 +260,12 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str, token: str = ""
 
 async def broadcast_to_user(user_id: str, event_type: str, data: dict) -> None:
     """Push a JSON event to a connected user (no-op if user is offline)."""
+    # Scheduler notifications must use the loop that owns the WebSocket.
+    loop = _api_loop
+    if loop is not None and loop is not asyncio.get_running_loop():
+        future = asyncio.run_coroutine_threadsafe(broadcast_to_user(user_id, event_type, data), loop)
+        await asyncio.wrap_future(future)
+        return
     ws = active_connections.get(user_id)
     if ws is None:
         return

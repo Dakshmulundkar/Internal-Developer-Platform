@@ -15,10 +15,11 @@ The scheduler is optional: if APScheduler is not installed the app still starts
 and the /scheduled-tasks endpoints work (they just can't run yet).
 """
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 
-from database import supabase
+from database import execute_async, supabase
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +129,7 @@ async def _job_wrapper(task: dict) -> None:
     """
     task_id = task.get("id")
     try:
-        res = supabase.table("scheduled_tasks").select("*").eq("id", task_id).execute()
+        res = await execute_async(supabase.table("scheduled_tasks").select("*").eq("id", task_id))
         rows = res.data or []
     except Exception as exc:
         # Transient read failure: skip this tick, keep the job. Only a
@@ -145,8 +146,12 @@ async def _job_wrapper(task: dict) -> None:
         return
     if not fresh.get("enabled", True):
         return
+    if task.get("cron_expression") != fresh.get("cron_expression"):
+        # The schedule changed between refreshes. Do not run on the old tick.
+        schedule_task(fresh)
+        return
     outcome = await _run_task(fresh)
-    _record_run(fresh, outcome)
+    await asyncio.to_thread(_record_run, fresh, outcome)
 
 
 def _record_run(task: dict, outcome: dict) -> None:
@@ -265,14 +270,15 @@ async def _backfill_runs(owner: str, repo: str, branch: str, token: str,
         pipeline = {"path": "ci.yml", "job_count": 0, "step_count": 0}
     project_id = project.get("id")
     try:
-        existing = (supabase.table("deployments").select("external_event_id")
-                    .eq("project_id", project_id).execute().data or [])
-        known = {str(r.get("external_event_id") or "") for r in existing}
+        existing = await execute_async(
+            supabase.table("deployments").select("external_event_id").eq("project_id", project_id)
+        )
+        known = {str(r.get("external_event_id") or "") for r in existing.data or []}
     except Exception as exc:
         # Without the dedup set a retry would re-import everything as
         # duplicates — abort the backfill instead; the next tick retries.
         raise RuntimeError(f"backfill dedup read failed: {exc}")
-    provider_name = dep_router._provider_connected(owner_uid)
+    provider_name = await asyncio.to_thread(dep_router._provider_connected, owner_uid)
     made = 0
     for run in runs:
         mapped = _actions_outcome(run)
@@ -339,7 +345,7 @@ async def _poll_repo_commit(task: dict) -> dict:
     project_id = task.get("project_id")
     if not project_id:
         return {"status": "skipped", "detail": "No project_id configured"}
-    proj = supabase.table("projects").select("*").eq("id", project_id).single().execute()
+    proj = await execute_async(supabase.table("projects").select("*").eq("id", project_id).single())
     project = proj.data if getattr(proj, "data", None) else None
     if not project:
         return {"status": "skipped", "detail": "Project no longer exists"}
@@ -351,7 +357,7 @@ async def _poll_repo_commit(task: dict) -> dict:
     config = dict(task.get("task_config") or {})
     branch = str(config.get("branch") or project.get("branch") or "main")
     owner_uid = str(task.get("owner_id") or project.get("owner_id") or "")
-    token = _user_github_token(owner_uid)
+    token = await asyncio.to_thread(_user_github_token, owner_uid)
     head = await _github_branch_head(owner, repo, branch, token)
     if not head or not head[0]:
         return {"status": "skipped", "detail": f"Could not read {owner}/{repo}@{branch}"}
@@ -373,7 +379,7 @@ async def _poll_repo_commit(task: dict) -> dict:
                     "detail": f"History backfill failed, will retry: {exc}"}
         config["backfilled"] = True
         config["last_sha"] = sha
-        supabase.table("scheduled_tasks").update({"task_config": config}).eq("id", task["id"]).execute()
+        await execute_async(supabase.table("scheduled_tasks").update({"task_config": config}).eq("id", task["id"]))
         tail = f", backfilled {imported} run(s)" if imported else ""
         return {"status": "success",
                 "detail": f"tracking {owner}/{repo}@{branch} at {sha[:7]}{tail}"}
@@ -381,7 +387,7 @@ async def _poll_repo_commit(task: dict) -> dict:
     last_sha = str(config.get("last_sha") or "")
     if not last_sha:
         config["last_sha"] = sha
-        supabase.table("scheduled_tasks").update({"task_config": config}).eq("id", task["id"]).execute()
+        await execute_async(supabase.table("scheduled_tasks").update({"task_config": config}).eq("id", task["id"]))
         return {"status": "success", "detail": f"tracking {owner}/{repo}@{branch} at {sha[:7]}"}
     if sha == last_sha:
         return {"status": "success", "detail": f"no new commits ({sha[:7]})"}
@@ -391,7 +397,6 @@ async def _poll_repo_commit(task: dict) -> dict:
     except PipelineFileError as exc:
         return {"status": "failed", "detail": f"Pipeline file unreadable: {exc.detail}"}
 
-    import asyncio
     import time as _time
 
     def _schedule_bg(fn, *args):
@@ -401,7 +406,7 @@ async def _poll_repo_commit(task: dict) -> dict:
     created = await dep_router._dispatch_build_run(
         project, owner_uid, pipeline,
         {"sha": sha, "message": message, "author": author},
-        dep_router._provider_connected(owner_uid),
+        await asyncio.to_thread(dep_router._provider_connected, owner_uid),
         _schedule_bg, f"auto-{project_id}-{sha[:7]}-{int(_time.time())}")
     # Let the scheduled dry-run start so it isn't destroyed with this tick.
     await asyncio.sleep(0)
@@ -409,7 +414,7 @@ async def _poll_repo_commit(task: dict) -> dict:
         return {"status": "failed", "detail": "Could not store the build run"}
 
     config["last_sha"] = sha
-    supabase.table("scheduled_tasks").update({"task_config": config}).eq("id", task["id"]).execute()
+    await execute_async(supabase.table("scheduled_tasks").update({"task_config": config}).eq("id", task["id"]))
     return {"status": "success",
             "detail": f"new commit {sha[:7]} dispatched as build {created.get('id')}"}
 
@@ -449,7 +454,8 @@ def ensure_repo_poll_task(project: dict) -> dict | None:
                     .eq("project_id", project_id).eq("task_type", "repo_poll")
                     .execute().data or [])
         if existing:
-            schedule_task(existing[0])
+            if existing[0].get("enabled", True):
+                schedule_task(existing[0])
             return existing[0]
         row = {
             "name": f"Auto-build {repo}",
@@ -485,17 +491,18 @@ def _ensure_all_repo_polls() -> int:
     except Exception as exc:
         logger.warning("repo_poll reconcile read failed: %s", exc)
         return 0
+    try:
+        polls = (supabase.table("scheduled_tasks").select("project_id")
+                 .eq("task_type", "repo_poll").execute().data or [])
+        linked = {row["project_id"] for row in polls}
+    except Exception:
+        linked = set()
+
     made = 0
     for project in rows:
-        before = True
-        try:
-            existing = (supabase.table("scheduled_tasks").select("id")
-                        .eq("project_id", project.get("id")).eq("task_type", "repo_poll")
-                        .execute().data or [])
-            before = not existing
-        except Exception:
-            pass
-        if before and ensure_repo_poll_task(project) is not None:
+        # Recheck individual missing IDs before inserting (including when
+        # the read above was truncated by PostgREST's server-side row cap).
+        if project.get("id") not in linked and ensure_repo_poll_task(project) is not None:
             made += 1
     if made:
         logger.info("repo_poll reconcile created %d task(s)", made)
@@ -515,7 +522,7 @@ def start_scheduler() -> bool:
         return True
 
     try:
-        _scheduler = AsyncIOScheduler(timezone=timezone.utc)
+        _scheduler = AsyncIOScheduler(timezone=timezone.utc, event_loop=asyncio.get_running_loop())
         # Every repo-linked project gets an auto-build poll task — this is
         # what turns pushes into pipeline runs with zero user setup.
         try:
@@ -534,6 +541,27 @@ def start_scheduler() -> bool:
         logger.error("Failed to start scheduler: %s", exc)
         _scheduler = None
         return False
+
+
+def refresh_schedules() -> None:
+    """Discover tasks created or rescheduled by the other HTTP workers."""
+    if _scheduler is None:
+        return
+    tasks = (supabase.table("scheduled_tasks").select("id,cron_expression")
+             .eq("enabled", True).execute().data or [])
+    for task in tasks:
+        job = _scheduler.get_job(f"sched-{task['id']}")
+        if not job or job.args[0].get("cron_expression") != task.get("cron_expression"):
+            schedule_task(task)
+    # Missing rows may just be outside a server-side page. The job wrapper
+    # checks the authoritative row before each execution and removes orphans.
+
+
+def stop_scheduler() -> None:
+    global _scheduler
+    if _scheduler is not None and _scheduler.running:
+        _scheduler.shutdown(wait=False)
+    _scheduler = None
 
 
 def get_scheduler_status() -> dict:

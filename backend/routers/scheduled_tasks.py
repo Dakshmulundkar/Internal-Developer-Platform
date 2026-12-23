@@ -3,9 +3,10 @@
 import logging
 from datetime import datetime, timezone
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from database import supabase
+from database import execute_async, supabase
 from dependencies import get_current_user, get_user_project_ids
 from pydantic import BaseModel, Field
 
@@ -39,7 +40,7 @@ _TASK_TYPES = {"email_digest", "health_check", "alert_sync", "report", "security
 
 
 @router.get("")
-async def list_tasks(current_user=Depends(get_current_user)):
+def list_tasks(current_user=Depends(get_current_user)):
     """List scheduled tasks owned by the current user."""
     user_id = str(current_user.id)
     res = (
@@ -54,7 +55,7 @@ async def list_tasks(current_user=Depends(get_current_user)):
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-async def create_task(body: ScheduledTaskIn, current_user=Depends(get_current_user)):
+def create_task(body: ScheduledTaskIn, current_user=Depends(get_current_user)):
     """Create a scheduled task."""
     user_id = str(current_user.id)
     if body.task_type not in _TASK_TYPES:
@@ -80,7 +81,7 @@ async def create_task(body: ScheduledTaskIn, current_user=Depends(get_current_us
 
 
 @router.patch("/{task_id}")
-async def update_task(task_id: str, body: ScheduledTaskUpdate, current_user=Depends(get_current_user)):
+def update_task(task_id: str, body: ScheduledTaskUpdate, current_user=Depends(get_current_user)):
     """Update a scheduled task."""
     user_id = str(current_user.id)
     task = supabase.table("scheduled_tasks").select("*").eq("id", task_id).execute()
@@ -102,7 +103,7 @@ async def update_task(task_id: str, body: ScheduledTaskUpdate, current_user=Depe
 
 
 @router.delete("/{task_id}")
-async def delete_task(task_id: str, current_user=Depends(get_current_user)):
+def delete_task(task_id: str, current_user=Depends(get_current_user)):
     """Delete a scheduled task."""
     user_id = str(current_user.id)
     task = supabase.table("scheduled_tasks").select("*").eq("id", task_id).execute()
@@ -120,7 +121,7 @@ async def run_task_now(task_id: str, current_user=Depends(get_current_user)):
     from services.scheduler_service import _run_task
 
     user_id = str(current_user.id)
-    task = supabase.table("scheduled_tasks").select("*").eq("id", task_id).execute()
+    task = await execute_async(supabase.table("scheduled_tasks").select("*").eq("id", task_id))
     if not task.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
     if str(task.data[0].get("owner_id")) != user_id:
@@ -128,13 +129,13 @@ async def run_task_now(task_id: str, current_user=Depends(get_current_user)):
 
     outcome = await _run_task(task.data[0])
     from services.scheduler_service import _record_run
-    _record_run(task.data[0], outcome)
+    await run_in_threadpool(_record_run, task.data[0], outcome)
     return {"task_id": task_id, **outcome}
 
 
 @router.get("/status")
-async def scheduler_status(current_user=Depends(get_current_user)):
-    """Return the in-process APScheduler status."""
-    from services.scheduler_service import get_scheduler_status
+def scheduler_status(current_user=Depends(get_current_user)):
+    """Return the active scheduler's status even on a non-owner worker."""
+    from services.scheduler_runtime import get_scheduler_status
 
     return get_scheduler_status()

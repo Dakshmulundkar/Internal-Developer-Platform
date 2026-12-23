@@ -1,15 +1,17 @@
 """Monitoring router — alerts, plugin sync, and service probing."""
 
+import asyncio
 import logging
 import secrets
 from typing import Any, Dict, Optional
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 
 from background.plugin_sync import sync_all_plugins
 from config import settings
-from database import supabase
+from database import execute_async, supabase
 from dependencies import get_current_user, get_optional_user, get_user_project_ids
 from services.incident_service import create_from_alert
 from services.plugins import crypto
@@ -45,7 +47,7 @@ class EventIntakeRequest(BaseModel):
 
 
 @router.get("/alerts")
-async def list_alerts(project_id: str = None, current_user=Depends(get_current_user)):
+def list_alerts(project_id: str = None, current_user=Depends(get_current_user)):
     """Return monitoring alerts for the authenticated user's projects."""
     project_ids = _user_project_ids(str(current_user.id))
     if not project_ids:
@@ -96,8 +98,8 @@ async def handle_probe(
     current_user=Depends(get_current_user),
 ):
     """Probe the specified project endpoints and record alerts/incidents."""
-    project_ids = _user_project_ids(str(current_user.id))
-    resolved = _resolve_project_param(project_id, project_ids)
+    project_ids = await run_in_threadpool(_user_project_ids, str(current_user.id))
+    resolved = await run_in_threadpool(_resolve_project_param, project_id, project_ids)
 
     try:
         results = await probe_project(project_id=resolved, custom_url=custom_url)
@@ -115,8 +117,8 @@ async def handle_trigger_test(
     current_user=Depends(get_current_user),
 ):
     """Execute a simulated testing button action (500, slow request, storm, etc.)."""
-    project_ids = _user_project_ids(str(current_user.id))
-    resolved = _resolve_project_param(body.project_id, project_ids)
+    project_ids = await run_in_threadpool(_user_project_ids, str(current_user.id))
+    resolved = await run_in_threadpool(_resolve_project_param, body.project_id, project_ids)
 
     try:
         outcome = await trigger_test_event(
@@ -133,7 +135,7 @@ async def handle_trigger_test(
 
 
 @router.post("/events")
-async def ingest_event(
+def ingest_event(
     body: EventIntakeRequest,
     background_tasks: BackgroundTasks,
     request: Request,
@@ -201,12 +203,20 @@ async def list_sentry_issues(current_user=Depends(get_current_user)):
     """
     user_id = str(current_user.id)
     try:
-        res = supabase.table("plugin_installations").select("*").eq(
-            "installed_by", user_id).eq("status", "connected").execute()
+        res = await execute_async(supabase.table("plugin_installations").select("*").eq(
+            "installed_by", user_id).eq("status", "connected"))
         installations = res.data or []
     except Exception as exc:
         logger.warning("sentry issues: installations unreadable: %s", exc)
         return []
+
+    async def fetch(org: str, project: str, token: str) -> list:
+        try:
+            rows = await sentry_service.fetch_issue_details(org, project, token)
+            return [{**issue, "sentry_org": org} for issue in rows]
+        except Exception as exc:
+            logger.warning("sentry issues fetch failed for %s/%s: %s", org, project, exc)
+            return []
 
     issues: list = []
     for inst in installations:
@@ -223,11 +233,11 @@ async def list_sentry_issues(current_user=Depends(get_current_user)):
         projects = [p.strip() for p in (raw if isinstance(raw, list) else str(raw).split(",")) if str(p).strip()]
         if not org or not projects:
             continue
-        for project in projects:
-            try:
-                for issue in await sentry_service.fetch_issue_details(org, project, token):
-                    issues.append({**issue, "sentry_org": org})
-            except Exception as exc:
-                logger.warning("sentry issues fetch failed for %s/%s: %s", org, project, exc)
-                continue
+        # Keep the provider fan-out bounded and preserve configured order.
+        for start in range(0, len(projects), 4):
+            groups = await asyncio.gather(*(
+                fetch(org, project, token) for project in projects[start:start + 4]
+            ))
+            for group in groups:
+                issues.extend(group)
     return issues

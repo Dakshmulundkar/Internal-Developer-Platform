@@ -8,7 +8,7 @@ pushes a JSON event to every currently-connected user in that audience.
 import logging
 from datetime import datetime, timezone
 
-from database import supabase
+from database import execute_async, supabase
 
 logger = logging.getLogger(__name__)
 
@@ -28,12 +28,11 @@ async def broadcast_to_project(project_id: str, event_type: str, data: dict) -> 
     user_ids: set[str] = set()
 
     try:
-        owner = (
+        owner = await execute_async(
             supabase.table("projects")
             .select("owner_id")
             .eq("id", project_id)
             .single()
-            .execute()
         )
         if owner.data and owner.data.get("owner_id"):
             user_ids.add(str(owner.data["owner_id"]))
@@ -41,12 +40,11 @@ async def broadcast_to_project(project_id: str, event_type: str, data: dict) -> 
         logger.debug("broadcast_to_project: could not resolve owner: %s", exc)
 
     try:
-        members = (
+        members = await execute_async(
             supabase.table("team_members")
             .select("user_id")
             .eq("project_id", project_id)
             .eq("status", "accepted")
-            .execute()
         )
         for member in members.data or []:
             if member.get("user_id"):

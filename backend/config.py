@@ -41,6 +41,17 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     OPENAI_API_KEY: str = ""
 
+    # Local-only "Sign in with ChatGPT" (OpenAI SIWC open-source flow).
+    # Off by default. When enabled, Settings offers "Continue with ChatGPT" and
+    # tokens are stored in a local file on this machine (never in Supabase).
+    # Leave this false on hosted/shared deployments: the flow only supports
+    # loopback callbacks and per-user local token storage.
+    CHATGPT_LOCAL_MODE: bool = False
+    # Optional override; defaults to http://127.0.0.1:<backend port>/auth/chatgpt/callback
+    CHATGPT_CALLBACK_URL: str = ""
+    # Optional override for the local credential directory.
+    CHATGPT_CREDENTIAL_DIR: str = ""
+
     # ── GitHub OAuth App ─────────────────────────────────────────────────────
     GITHUB_CLIENT_ID: str = ""
     GITHUB_CLIENT_SECRET: str = ""
@@ -84,6 +95,7 @@ class Settings(BaseSettings):
     # ── Logging / runtime ─────────────────────────────────────────────────────
     LOG_LEVEL: str = "INFO"
     ENVIRONMENT: str = "development"
+    AETHER_SCHEDULER_ENABLED: bool = True
 
 
 # Singleton — import this everywhere instead of instantiating Settings() repeatedly
@@ -114,4 +126,9 @@ def collect_config_warnings(s: Settings | None = None) -> list[str]:
         )
     if not s.GROQ_API_KEY and not s.OPENAI_API_KEY:
         warnings.append("AI analysis unavailable: set GROQ_API_KEY or OPENAI_API_KEY")
+    if s.CHATGPT_LOCAL_MODE:
+        warnings.append(
+            "CHATGPT_LOCAL_MODE is enabled: ChatGPT tokens are stored locally and "
+            "sign-in only works from localhost — leave it off on hosted/shared servers"
+        )
     return warnings

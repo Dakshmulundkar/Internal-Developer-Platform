@@ -2,9 +2,10 @@
 
 import logging
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from database import supabase
+from database import execute_async, select_projected, supabase
 from dependencies import get_current_user, get_user_project_ids
 from models.project import ProjectCreate, ProjectResponse, ProjectUpdate
 from services import audit_service
@@ -14,10 +15,11 @@ from services.scheduler_service import ensure_repo_poll_task
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+_PROJECT_FIELDS = ",".join(ProjectResponse.model_fields)
 
 
 @router.get("", response_model=list[ProjectResponse])
-async def list_projects(current_user=Depends(get_current_user)):
+def list_projects(current_user=Depends(get_current_user)):
     """Return all projects accessible to the authenticated user.
 
     A project is accessible when the user owns it OR when they are an ACCEPTED
@@ -27,7 +29,10 @@ async def list_projects(current_user=Depends(get_current_user)):
     accessible_ids = get_user_project_ids(str(current_user.id))
     if not accessible_ids:
         return []
-    res = supabase.table("projects").select("*").in_("id", accessible_ids).execute()
+    res = select_projected(
+        lambda fields: supabase.table("projects").select(fields).in_("id", accessible_ids).execute(),
+        _PROJECT_FIELDS,
+    )
     return res.data or []
 
 
@@ -36,7 +41,7 @@ async def create_project(body: ProjectCreate, current_user=Depends(get_current_u
     """Insert a new project and return the created row."""
     payload = body.model_dump()
     payload["owner_id"] = str(current_user.id)
-    res = supabase.table("projects").insert(payload).execute()
+    res = await execute_async(supabase.table("projects").insert(payload))
     if not res.data:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Failed to create project")
     project = res.data[0]
@@ -49,18 +54,21 @@ async def create_project(body: ProjectCreate, current_user=Depends(get_current_u
     )
     # A linked repo starts auto-building on push immediately — no restart,
     # no manual task setup.
-    ensure_repo_poll_task(project)
+    await run_in_threadpool(ensure_repo_poll_task, project)
     return project
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)
-async def get_project(project_id: str, current_user=Depends(get_current_user)):
+def get_project(project_id: str, current_user=Depends(get_current_user)):
     """Fetch a single project — 404 if not found or the user lacks access.
 
     Access is granted to the owner and to ACCEPTED team members, matching the
     list endpoint so invitees can open the project they just joined.
     """
-    res = supabase.table("projects").select("*").eq("id", project_id).single().execute()
+    res = select_projected(
+        lambda fields: supabase.table("projects").select(fields).eq("id", project_id).single().execute(),
+        _PROJECT_FIELDS,
+    )
     if not res.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
     project = res.data
@@ -77,7 +85,7 @@ async def update_project(
 ):
     """Partially update a project."""
     # Ownership check
-    existing = supabase.table("projects").select("owner_id").eq("id", project_id).single().execute()
+    existing = await execute_async(supabase.table("projects").select("owner_id").eq("id", project_id).single())
     if not existing.data or existing.data.get("owner_id") != str(current_user.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
@@ -85,7 +93,7 @@ async def update_project(
     if not updates:
         return existing.data
 
-    res = supabase.table("projects").update(updates).eq("id", project_id).execute()
+    res = await execute_async(supabase.table("projects").update(updates).eq("id", project_id))
     if not res.data:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Update failed")
     await audit_service.log(
@@ -96,18 +104,18 @@ async def update_project(
         project_id=project_id,
     )
     # Newly linked (or re-linked) repos join auto-build without a restart.
-    ensure_repo_poll_task(res.data[0])
+    await run_in_threadpool(ensure_repo_poll_task, res.data[0])
     return res.data[0]
 
 
 @router.delete("/{project_id}")
 async def delete_project(project_id: str, current_user=Depends(get_current_user)):
     """Delete a project owned by the authenticated user."""
-    existing = supabase.table("projects").select("owner_id").eq("id", project_id).single().execute()
+    existing = await execute_async(supabase.table("projects").select("owner_id").eq("id", project_id).single())
     if not existing.data or existing.data.get("owner_id") != str(current_user.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
-    supabase.table("projects").delete().eq("id", project_id).execute()
+    await execute_async(supabase.table("projects").delete().eq("id", project_id))
     await audit_service.log(
         user_id=str(current_user.id),
         user_name=getattr(current_user, "email", ""),
@@ -165,11 +173,11 @@ async def get_pipeline_file(project_id: str, current_user=Depends(get_current_us
     frontend can show what a build would run. Tokens stay server-side.
     """
     user_id = str(current_user.id)
-    res = supabase.table("projects").select("*").eq("id", project_id).single().execute()
+    res = await execute_async(supabase.table("projects").select("*").eq("id", project_id).single())
     if not res.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
     project = res.data
-    if project.get("owner_id") != user_id and project_id not in get_user_project_ids(user_id):
+    if project.get("owner_id") != user_id and project_id not in await run_in_threadpool(get_user_project_ids, user_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
     owner, repo = project.get("repo_owner") or "", project.get("repo_name") or ""
@@ -181,7 +189,7 @@ async def get_pipeline_file(project_id: str, current_user=Depends(get_current_us
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="Project has no GitHub repository linked.")
 
-    token = _user_github_token(user_id)
+    token = await run_in_threadpool(_user_github_token, user_id)
 
     try:
         await check_repo(owner, repo, branch, token)

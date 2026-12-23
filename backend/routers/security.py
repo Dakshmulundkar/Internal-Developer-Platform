@@ -8,6 +8,7 @@ import logging
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.concurrency import run_in_threadpool
 
 from database import supabase
 from dependencies import get_current_user, get_user_project_ids
@@ -22,12 +23,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/security", tags=["security"])
 
 
-def _resolve_accessible_incident(incident_id: str, user_id: str) -> Dict[str, Any]:
+def _resolve_accessible_incident(incident_id: str, user_id: str, *, detail: bool = False) -> Dict[str, Any]:
     """Resolve an incident with proper 404 / 403 / 400 semantics."""
     try:
         res = (
             supabase.table("incidents")
-            .select("id, project_id, source, status")
+            .select("*" if detail else "id, project_id, source, status")
             .eq("id", incident_id)
             .single()
             .execute()
@@ -52,7 +53,7 @@ def _resolve_accessible_incident(incident_id: str, user_id: str) -> Dict[str, An
 
 
 @router.get("/incidents")
-async def get_security_incidents(
+def get_security_incidents(
     project_id: Optional[str] = Query(None),
     service_id: Optional[str] = Query(None),
     severity: Optional[str] = Query(None),
@@ -84,16 +85,12 @@ async def get_security_incidents(
 
 
 @router.get("/incidents/{incident_id}")
-async def get_incident_detail(
+def get_incident_detail(
     incident_id: str,
     current_user=Depends(get_current_user),
 ):
     """Detailed view of a single security incident."""
-    _resolve_accessible_incident(incident_id, str(current_user.id))
-    service = SecurityTriageService(str(current_user.id))
-    incident = service.get_incident_by_id(incident_id)
-    if not incident:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
+    incident = _resolve_accessible_incident(incident_id, str(current_user.id), detail=True)
     return _format_incident(incident)
 
 
@@ -104,12 +101,12 @@ async def resolve_incident(
     current_user=Depends(get_current_user),
 ):
     """Resolve a security incident with audit logging."""
-    _resolve_accessible_incident(incident_id, str(current_user.id))
+    await run_in_threadpool(_resolve_accessible_incident, incident_id, str(current_user.id))
 
     notes = (body or {}).get("resolution_notes")
     service = SecurityTriageService(str(current_user.id))
     try:
-        incident = service.resolve_incident(incident_id, notes=notes)
+        incident = await run_in_threadpool(service.resolve_incident, incident_id, notes=notes)
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except ValueError as exc:
@@ -132,7 +129,7 @@ async def ignore_incident(
     current_user=Depends(get_current_user),
 ):
     """Ignore a security incident with a validated reason."""
-    _resolve_accessible_incident(incident_id, str(current_user.id))
+    await run_in_threadpool(_resolve_accessible_incident, incident_id, str(current_user.id))
 
     reason = (body or {}).get("reason")
     if reason not in ["false_positive", "acceptable_risk", "wont_fix"]:
@@ -143,7 +140,7 @@ async def ignore_incident(
 
     service = SecurityTriageService(str(current_user.id))
     try:
-        incident = service.ignore_incident(incident_id, reason)
+        incident = await run_in_threadpool(service.ignore_incident, incident_id, reason)
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except ValueError as exc:
@@ -160,7 +157,7 @@ async def ignore_incident(
 
 
 @router.get("/metrics")
-async def get_security_metrics(
+def get_security_metrics(
     project_id: Optional[str] = Query(None),
     service_id: Optional[str] = Query(None),
     days: int = Query(30, ge=1, le=365),
@@ -189,7 +186,7 @@ async def scan_project_now(
     Only HIGH/CRITICAL findings become incidents; already-open ones are skipped.
     """
     service = SecurityTriageService(str(current_user.id))
-    if project_id not in service._user_project_ids():
+    if project_id not in await run_in_threadpool(service._user_project_ids):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     from services.trivy_service import scan_project
 

@@ -32,8 +32,12 @@ COPY . .
 
 EXPOSE 8000
 
+# Elect one scheduler across Uvicorn workers sharing this container.
+ENV AETHER_SCHEDULER_LOCK=/app/.aether-scheduler.lock
+
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
   CMD curl -f http://localhost:${PORT:-8000}/health || exit 1
 
-# Railway injects $PORT; default keeps `docker run` working locally.
-CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 2"]
+# Optional deployment check runs in a separate process before accepting traffic.
+# Keep query strings (including OAuth codes) out of access logs on shared hosts.
+CMD ["sh", "-c", "if [ \"$AETHER_REGION_CHECK\" = true ]; then python -m benchmarks.region; fi; exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000} --workers ${WEB_CONCURRENCY:-2} --no-access-log"]

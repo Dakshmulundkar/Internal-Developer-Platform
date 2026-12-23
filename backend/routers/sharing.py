@@ -96,7 +96,7 @@ def _entity_owner(entity_type: str, entity_id: str):
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-async def create_share_link(body: ShareLinkCreate, current_user=Depends(get_current_user)):
+def create_share_link(body: ShareLinkCreate, current_user=Depends(get_current_user)):
     """Create a shareable link for an entity you own."""
     user_id = str(current_user.id)
     entity, owner_id = _entity_owner(body.entity_type, body.entity_id)
@@ -133,7 +133,7 @@ async def create_share_link(body: ShareLinkCreate, current_user=Depends(get_curr
 
 
 @router.get("/{entity_type}/{entity_id}")
-async def public_view(entity_type: str, entity_id: str, token: str = "", password: str = ""):
+def public_view(entity_type: str, entity_id: str, token: str = "", password: str = ""):
     """Public (token-based) read-only view of an entity. No auth required.
 
     If the share link was created with a password, the caller must provide
@@ -182,7 +182,7 @@ async def public_view(entity_type: str, entity_id: str, token: str = "", passwor
 
 
 @router.get("/mine")
-async def my_share_links(current_user=Depends(get_current_user)):
+def my_share_links(current_user=Depends(get_current_user)):
     """List all share links created by the current user."""
     user_id = str(current_user.id)
     res = supabase.table("share_links").select("*").eq("created_by", user_id).order("created_at", desc=True).execute()
@@ -190,7 +190,7 @@ async def my_share_links(current_user=Depends(get_current_user)):
 
 
 @router.delete("/{link_id}")
-async def revoke_share_link(link_id: str, current_user=Depends(get_current_user)):
+def revoke_share_link(link_id: str, current_user=Depends(get_current_user)):
     """Revoke a share link (creator only)."""
     user_id = str(current_user.id)
     link = supabase.table("share_links").select("*").eq("id", link_id).execute()

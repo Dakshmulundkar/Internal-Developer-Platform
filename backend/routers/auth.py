@@ -118,7 +118,7 @@ def _build_user_response(user) -> UserResponse:
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
-async def register(body: RegisterRequest, _: None = Depends(_REGISTER_LIMIT)) -> dict:
+def register(body: RegisterRequest, _: None = Depends(_REGISTER_LIMIT)) -> dict:
     """Create a new user account.
 
     Returns the created user object and an access token.
@@ -159,7 +159,7 @@ async def register(body: RegisterRequest, _: None = Depends(_REGISTER_LIMIT)) ->
 
 
 @router.post("/login")
-async def login(body: LoginRequest, _: None = Depends(_LOGIN_LIMIT)) -> dict:
+def login(body: LoginRequest, _: None = Depends(_LOGIN_LIMIT)) -> dict:
     """Sign in with email and password.
 
     Returns the user, access_token, and refresh_token on success.
@@ -577,7 +577,7 @@ async def github_setup(body: GithubLoginRequest, current_user=Depends(get_curren
 
 
 @router.post("/refresh")
-async def refresh(body: RefreshRequest, _: None = Depends(_REFRESH_LIMIT)) -> dict:
+def refresh(body: RefreshRequest, _: None = Depends(_REFRESH_LIMIT)) -> dict:
     """Exchange a refresh token for a fresh access token.
 
     Access tokens expire (default 1 hour); the client keeps the refresh_token
@@ -608,7 +608,7 @@ async def refresh(body: RefreshRequest, _: None = Depends(_REFRESH_LIMIT)) -> di
 
 
 @router.post("/logout")
-async def logout() -> dict:
+def logout() -> dict:
     """Sign out the current user.
 
     Supabase's ``sign_out`` invalidates the session server-side.

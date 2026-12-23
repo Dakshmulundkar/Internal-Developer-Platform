@@ -2,7 +2,10 @@
 
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -47,6 +50,24 @@ def _store_identity(token: str, user) -> None:
 _PROJECT_IDS_CACHE_TTL = 10.0
 _project_ids_cache: dict[str, tuple[float, list[str]]] = {}
 
+# Bounded lock stripes prevent a burst of requests for one dashboard from
+# repeating auth and membership lookups. Never hold a lock across an await.
+_identity_locks = [Lock() for _ in range(128)]
+_project_locks = [Lock() for _ in range(128)]
+# Access checks can already run on a saturated FastAPI worker pool. Use a
+# separate bounded executor for the second independent GET to avoid deadlock.
+_membership_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="membership")
+
+
+def _load_identity(token: str):
+    with _identity_locks[hash(token) % len(_identity_locks)]:
+        user = _cached_identity(token)
+        if user is None:
+            user = supabase.auth.get_user(token).user
+            if user is not None:
+                _store_identity(token, user)
+        return user
+
 
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(_bearer),
@@ -65,21 +86,16 @@ async def get_current_user(
         return cached
 
     try:
-        response = supabase.auth.get_user(token)
-        user = response.user
+        user = await run_in_threadpool(_load_identity, token)
         if user is None:
             raise ValueError("No user returned")
     except Exception as exc:
-        # Invalidate anything stale for this token (e.g. revoked) so we
-        # don't serve a dead identity indefinitely.
-        _identity_cache.pop(token, None)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired authentication token",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
-    _store_identity(token, user)
     return user
 
 
@@ -103,14 +119,9 @@ async def get_optional_user(
         return cached
 
     try:
-        response = supabase.auth.get_user(token)
-        user = response.user
+        return await run_in_threadpool(_load_identity, token)
     except Exception:
         return None
-
-    if user is not None:
-        _store_identity(token, user)
-    return user
 
 
 def get_user_project_ids(user_id: str) -> list[str]:
@@ -123,23 +134,28 @@ def get_user_project_ids(user_id: str) -> list[str]:
     Results are cached per user for _PROJECT_IDS_CACHE_TTL seconds to avoid
     two Supabase round trips on every authorized request.
     """
+    with _project_locks[hash(user_id) % len(_project_locks)]:
+        return _load_project_ids(user_id)
+
+
+def _load_project_ids(user_id: str) -> list[str]:
     cached = _project_ids_cache.get(user_id)
     if cached and (time.monotonic() - cached[0]) < _PROJECT_IDS_CACHE_TTL:
         return cached[1]
 
-    owner_res = (
-        supabase.table("projects")
-        .select("id")
-        .eq("owner_id", user_id)
-        .execute()
-    )
-    member_res = (
+    memberships = (
         supabase.table("team_members")
         .select("project_id")
         .eq("user_id", user_id)
         .eq("status", "accepted")
-        .execute()
     )
+    pending = _membership_pool.submit(memberships.execute)
+    try:
+        owner_res = supabase.table("projects").select("id").eq("owner_id", user_id).execute()
+    except Exception:
+        pending.cancel()
+        raise
+    member_res = pending.result()
     project_ids = [r["id"] for r in (owner_res.data or [])]
     project_ids += [r["project_id"] for r in (member_res.data or [])]
     project_ids = list(dict.fromkeys(project_ids))  # dedupe, preserve order

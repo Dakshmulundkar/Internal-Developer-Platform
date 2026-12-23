@@ -134,7 +134,7 @@ async def _insert_team_invite_notification(notification: dict) -> dict | None:
 
 
 @router.get("")
-async def list_team_members(project_id: str = None, current_user=Depends(get_current_user)):
+def list_team_members(project_id: str = None, current_user=Depends(get_current_user)):
     """List team members for the user's projects."""
     user_id = str(current_user.id)
     project_ids = _user_project_ids(user_id)
@@ -442,7 +442,7 @@ async def decline_team_invite(member_id: str, token: str = Query(...), current_u
 
 
 @router.get("/invites/pending")
-async def get_pending_invites(current_user=Depends(get_current_user)):
+def get_pending_invites(current_user=Depends(get_current_user)):
     """Return all pending invites for the authenticated user's email."""
     user_email = getattr(current_user, "email", "")
     user_id = str(current_user.id)
@@ -551,7 +551,7 @@ async def remove_team_member(member_id: str, current_user=Depends(get_current_us
 
 
 @router.get("/search")
-async def search_users(
+def search_users(
     q: str = Query("", min_length=1),
     _rate=Depends(rate_limit(30, 60)),
     current_user=Depends(get_current_user),

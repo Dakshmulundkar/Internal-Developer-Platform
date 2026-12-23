@@ -2,12 +2,13 @@
 
 import logging
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from dependencies import get_current_user, get_user_project_ids
 from models.ai import AnalysisResponse, AnalyzeRequest
 from services import ai_service
-from database import supabase
+from database import execute_async, supabase
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -17,8 +18,8 @@ async def _assert_incident_access(incident_id: str, user_id: str):
     """Raise 404 unless the incident belongs to a project the user is a member of."""
     if not incident_id:
         return
-    res = supabase.table("incidents").select("project_id").eq("id", incident_id).single().execute()
-    if not res.data or res.data.get("project_id") not in get_user_project_ids(user_id):
+    res = await execute_async(supabase.table("incidents").select("project_id").eq("id", incident_id).single())
+    if not res.data or res.data.get("project_id") not in await run_in_threadpool(get_user_project_ids, user_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
 
 

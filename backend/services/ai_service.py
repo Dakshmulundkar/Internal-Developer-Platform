@@ -1,4 +1,4 @@
-"""AI incident-analysis service — Groq (llama3) primary, OpenAI fallback."""
+"""AI incident-analysis service — local ChatGPT, Groq (llama3), OpenAI fallback."""
 
 import json
 import logging
@@ -7,21 +7,11 @@ from typing import Optional
 import httpx
 
 from config import settings
-from database import supabase
+from database import execute_async, supabase
+from services import chatgpt_local
 from validators import is_valid_uuid
 
 logger = logging.getLogger(__name__)
-
-_FALLBACK: dict = {
-    "explanation": "Unable to analyze — no LLM API key configured. Set GROQ_API_KEY in backend/.env.",
-    "confidence": 0,
-    "causes": ["Unknown root cause"],
-    "steps": [
-        {"title": "Review deployment logs manually", "description": "Check the build logs for error messages."},
-        {"title": "Attempt a rollback", "description": "Roll back to the last known good deployment."},
-        {"title": "Mark incident as resolved", "description": ""},
-    ],
-}
 
 _SYSTEM_PROMPT = (
     "You are Aether, a senior DevOps and platform reliability expert. "
@@ -197,9 +187,21 @@ async def analyze_incident(context: dict, history: list | None = None) -> dict:
 
     raw: Optional[str] = None
 
+    # 0. Local-only "Sign in with ChatGPT" (runs against the user's own plan)
+    if chatgpt_local.is_connected():
+        try:
+            raw = await chatgpt_local.generate_text_async(
+                instructions=_SYSTEM_PROMPT,
+                messages=[m for m in messages if m.get("role") in ("user", "assistant")],
+            )
+            logger.info("Successfully analyzed incident using local ChatGPT connection")
+        except Exception as exc:
+            logger.warning("Local ChatGPT analysis failed: %s", exc)
+            raw = None
+
     async with httpx.AsyncClient(timeout=30.0) as client:
         # 1. Try Groq if key is present
-        if settings.GROQ_API_KEY:
+        if not raw and settings.GROQ_API_KEY:
             groq_models = [
                 "openai/gpt-oss-120b",
                 "openai/gpt-oss-20b",
@@ -253,7 +255,13 @@ async def analyze_incident(context: dict, history: list | None = None) -> dict:
                 cleaned = cleaned[3:]
             if cleaned.endswith("```"):
                 cleaned = cleaned[:-3]
-            parsed = json.loads(cleaned.strip())
+            try:
+                parsed = json.loads(cleaned.strip())
+            except json.JSONDecodeError:
+                start, end = cleaned.find("{"), cleaned.rfind("}")
+                if start == -1 or end <= start:
+                    raise
+                parsed = json.loads(cleaned[start:end + 1])
             return _normalize_response(parsed, context)
         except json.JSONDecodeError:
             logger.warning("LLM returned non-JSON content; falling back to smart analysis")
@@ -337,12 +345,8 @@ async def get_cached(incident_id: str) -> dict | None:
     if not is_valid_uuid(incident_id):
         return None
     try:
-        res = (
-            supabase.table("ai_analyses")
-            .select("*")
-            .eq("incident_id", incident_id)
-            .limit(1)
-            .execute()
+        res = await execute_async(
+            supabase.table("ai_analyses").select("*").eq("incident_id", incident_id).limit(1)
         )
         return res.data[0] if res.data else None
     except Exception:
@@ -357,13 +361,13 @@ async def cache(incident_id: str, result: dict) -> None:
     if not is_valid_uuid(incident_id):
         return
     try:
-        supabase.table("ai_analyses").upsert({
+        await execute_async(supabase.table("ai_analyses").upsert({
             "incident_id": incident_id,
             "explanation": result.get("explanation", ""),
             "confidence": result.get("confidence", 0),
             "causes": result.get("causes", []),
             "steps": result.get("steps", []),
-        }, on_conflict="incident_id").execute()
+        }, on_conflict="incident_id"))
     except Exception as exc:
         logger.warning("ai_service.cache failed: %s", exc)
 
@@ -381,13 +385,12 @@ async def get_history(incident_id: str, limit: int = HISTORY_TURNS) -> list:
     if not is_valid_uuid(incident_id):
         return []
     try:
-        res = (
+        res = await execute_async(
             supabase.table("ai_chat_messages")
             .select("role,content")
             .eq("incident_id", incident_id)
             .order("created_at", desc=False)
             .limit(limit)
-            .execute()
         )
         turns = []
         for row in res.data or []:
@@ -404,10 +407,10 @@ async def save_turn(incident_id: str, role: str, content: str) -> None:
     if not is_valid_uuid(incident_id) or role not in ("user", "assistant") or not content:
         return
     try:
-        supabase.table("ai_chat_messages").insert({
+        await execute_async(supabase.table("ai_chat_messages").insert({
             "incident_id": incident_id,
             "role": role,
             "content": str(content)[:4000],
-        }).execute()
+        }))
     except Exception as exc:
         logger.debug("ai_service.save_turn skipped: %s", exc)

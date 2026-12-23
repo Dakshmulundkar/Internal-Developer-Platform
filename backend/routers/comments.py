@@ -7,9 +7,10 @@ import logging
 import re
 from datetime import datetime, timezone
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from database import supabase
+from database import execute_async, supabase
 from dependencies import get_current_user, get_user_project_ids
 from pydantic import BaseModel
 
@@ -59,9 +60,9 @@ async def _notify_mentioned(mentioned: list[str], entity_type: str, entity_id: s
         return
     for username in mentioned:
         # Try to match a user by email prefix or name
-        user_res = supabase.table("auth.users").select("id,email").ilike("email", f"{username}%").execute()
+        user_res = await execute_async(supabase.table("auth.users").select("id,email").ilike("email", f"{username}%"))
         if not user_res.data:
-            user_res = supabase.table("auth.users").select("id,email").ilike("email", f"%{username}@%").execute()
+            user_res = await execute_async(supabase.table("auth.users").select("id,email").ilike("email", f"%{username}@%"))
         if not user_res.data:
             continue
         target_user = user_res.data[0]
@@ -88,7 +89,7 @@ class CommentUpdate(BaseModel):
 
 
 @router.get("/{entity_type}/{entity_id}")
-async def list_comments(
+def list_comments(
     entity_type: str,
     entity_id: str,
     current_user=Depends(get_current_user),
@@ -107,7 +108,7 @@ async def add_comment(
     current_user=Depends(get_current_user),
 ):
     """Add a comment to an entity (deployment / rollback / project)."""
-    table, fkey_col = _table_for(entity_type, entity_id, str(current_user.id))
+    table, fkey_col = await run_in_threadpool(_table_for, entity_type, entity_id, str(current_user.id))
 
     user_name = getattr(current_user, "email", "").split("@")[0] or "User"
 
@@ -117,7 +118,7 @@ async def add_comment(
         "user_name": user_name,
         "content": body.content,
     }
-    res = supabase.table(table).insert(comment_row).execute()
+    res = await execute_async(supabase.table(table).insert(comment_row))
     if not res.data:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Failed to add comment")
 
@@ -132,14 +133,14 @@ async def add_comment(
 
     # Log entity activity
     try:
-        supabase.table("entity_activities").insert({
+        await execute_async(supabase.table("entity_activities").insert({
             "entity_type": entity_type,
             "entity_id": entity_id,
             "user_id": str(current_user.id),
             "user_name": user_name,
             "action": "comment",
             "description": f"Comment added: {body.content[:80]}",
-        }).execute()
+        }))
     except Exception:
         pass
 
@@ -147,7 +148,7 @@ async def add_comment(
 
 
 @router.patch("/{entity_type}/{entity_id}/{comment_id}")
-async def edit_comment(
+def edit_comment(
     entity_type: str,
     entity_id: str,
     comment_id: str,
@@ -167,7 +168,7 @@ async def edit_comment(
 
 
 @router.delete("/{entity_type}/{entity_id}/{comment_id}")
-async def delete_comment(
+def delete_comment(
     entity_type: str,
     entity_id: str,
     comment_id: str,

@@ -2,7 +2,7 @@
 
 import logging
 
-from database import supabase
+from database import execute_async, supabase
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ async def create_notification(
 
     saved_id = None
     try:
-        res = supabase.table("notifications").insert(row).execute()
+        res = await execute_async(supabase.table("notifications").insert(row))
         if res.data:
             saved_id = res.data[0].get("id")
     except Exception as exc:

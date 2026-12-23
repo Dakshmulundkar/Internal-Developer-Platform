@@ -356,8 +356,8 @@ async def apply_fixes(body: ApplyIn, current_user=Depends(get_current_user)):
                         )
             elif body.use_ai:
                 ai_notes.append(
-                    "OpenAI key not configured — AI fixes skipped "
-                    "(set OPENAI_API_KEY in backend/.env)"
+                    "No AI provider configured - AI fixes skipped "
+                    "(connect ChatGPT in Settings -> AI or set OPENAI_API_KEY in backend/.env)"
                 )
 
             # ── Triage phase: large files become Incidents-page tickets ──

@@ -1,6 +1,7 @@
 """Plugin installations router — list, upsert, delete, and test plugin configs."""
 
 import logging
+from threading import Lock
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -63,9 +64,9 @@ def _format_plugin_record(record: dict) -> dict:
     """Format plugin record for frontend consumption (hide raw encrypted keys, supply hints)."""
     rec = normalize_record(record)
     stored_key = rec.pop("api_key_encrypted", None)
-    api_key = crypto.decrypt_key(stored_key) if stored_key else ""
 
     if not rec.get("api_key_hint"):
+        api_key = crypto.decrypt_key(stored_key) if stored_key else ""
         if api_key:
             if "••••" in str(api_key):
                 rec["api_key_hint"] = str(api_key)
@@ -79,9 +80,18 @@ def _format_plugin_record(record: dict) -> dict:
     return rec
 
 
+_seed_locks = [Lock() for _ in range(128)]
+
+
 @router.get("", summary="List plugin installations for the current user")
-async def list_plugins(current_user=Depends(get_current_user)):
+def list_plugins(current_user=Depends(get_current_user)):
     user_id = _get_user_id(current_user)
+    # The first read also seeds defaults. Serialize this read/insert per user.
+    with _seed_locks[hash(user_id) % len(_seed_locks)]:
+        return _load_plugins(user_id)
+
+
+def _load_plugins(user_id: str):
     try:
         res = (
             supabase.table("plugin_installations")

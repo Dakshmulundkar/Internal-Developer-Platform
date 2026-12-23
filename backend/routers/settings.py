@@ -17,7 +17,7 @@ NOW = lambda: datetime.now(timezone.utc).isoformat()
 
 
 @router.get("/security")
-async def get_security_config(current_user=Depends(get_current_user)):
+def get_security_config(current_user=Depends(get_current_user)):
     """Security triage webhook status (secret configured + target path).
 
     The webhook secret lives in backend env (GITHUB_WEBHOOK_SECRET) and is never
@@ -48,7 +48,7 @@ class UserPreferences(BaseModel):
 
 
 @router.get("/notifications")
-async def get_notification_preferences(current_user=Depends(get_current_user)):
+def get_notification_preferences(current_user=Depends(get_current_user)):
     """Get notification preferences for the current user."""
     user_id = str(current_user.id)
     res = supabase.table("notification_preferences").select("*").eq("user_id", user_id).execute()
@@ -67,7 +67,7 @@ async def get_notification_preferences(current_user=Depends(get_current_user)):
 
 
 @router.post("/notifications")
-async def save_notification_preferences(body: NotificationPreferences, current_user=Depends(get_current_user)):
+def save_notification_preferences(body: NotificationPreferences, current_user=Depends(get_current_user)):
     """Save notification preferences for the current user."""
     user_id = str(current_user.id)
     data = body.model_dump()
@@ -80,7 +80,7 @@ async def save_notification_preferences(body: NotificationPreferences, current_u
 
 
 @router.get("/preferences")
-async def get_user_preferences(current_user=Depends(get_current_user)):
+def get_user_preferences(current_user=Depends(get_current_user)):
     """Get user preferences (theme, timezone, dashboard layout)."""
     user_id = str(current_user.id)
     res = supabase.table("user_preferences").select("*").eq("user_id", user_id).execute()
@@ -90,7 +90,7 @@ async def get_user_preferences(current_user=Depends(get_current_user)):
 
 
 @router.post("/preferences")
-async def save_user_preferences(body: UserPreferences, current_user=Depends(get_current_user)):
+def save_user_preferences(body: UserPreferences, current_user=Depends(get_current_user)):
     """Save user preferences."""
     user_id = str(current_user.id)
     data = body.model_dump()

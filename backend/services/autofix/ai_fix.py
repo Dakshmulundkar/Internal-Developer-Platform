@@ -1,10 +1,11 @@
-"""OpenAI-powered small-fix engine for Repo Auto-Fix.
+"""AI-powered small-fix engine for Repo Auto-Fix.
 
 Policy (user-approved): only SMALL problems are fixed automatically —
 a single file with few errors. Anything bigger becomes a triage ticket
 (see triage.py) instead of an automated fix.
 
-- OpenAI only (gpt-4o-mini, cheap + JSON mode). No Groq/Grok here.
+- Provider: local ChatGPT connection when connected (CHATGPT_LOCAL_MODE),
+  otherwise server-side OpenAI (gpt-4o-mini, cheap + JSON mode). No Groq/Grok here.
 - The model returns a full corrected file; we accept it only if re-linting
   proves the error count went DOWN (never worse, never unlintable).
 - Never raises: every failure returns (None, reason).
@@ -17,6 +18,7 @@ from pathlib import Path
 import httpx
 
 from config import settings
+from services import chatgpt_local
 
 logger = logging.getLogger(__name__)
 
@@ -67,8 +69,8 @@ _CAUSE_HINTS = {
 
 
 def ai_available() -> bool:
-    """True when an OpenAI key is configured server-side."""
-    return bool((settings.OPENAI_API_KEY or "").strip())
+    """True when local ChatGPT is connected or a server-side OpenAI key exists."""
+    return bool((settings.OPENAI_API_KEY or "").strip()) or chatgpt_local.is_connected()
 
 
 def classify_file(tool: str, error_count: int, size_bytes: int) -> tuple:
@@ -99,57 +101,93 @@ def cause_hint(tool: str, messages: list) -> str:
     return "; ".join(hints[:-1]) + f", and {hints[-1]}"
 
 
+def _parse_fixed_code(raw: str) -> str:
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        if text.startswith("json"):
+            text = text[4:]
+    try:
+        data = json.loads(text.strip())
+    except json.JSONDecodeError:
+        start, end = text.find("{"), text.rfind("}")
+        if start == -1 or end <= start:
+            raise
+        data = json.loads(text[start:end + 1])
+    return data["fixed_code"]
+
+
 def fix_file(tool: str, rel_file: str, code: str, messages: list) -> tuple:
-    """Ask OpenAI for a corrected file. Returns (fixed_code, None) or (None, reason).
+    """Ask the configured AI provider for a corrected file.
+
+    Uses the local ChatGPT connection when connected, otherwise the server-side
+    OpenAI key. Returns (fixed_code, None) or (None, reason).
 
     The caller must re-lint the result (see lint_runner.lint_file_errors)
     and only keep it when the error count decreased.
     """
     if not ai_available():
-        return None, "OpenAI API key is not configured (set OPENAI_API_KEY in backend/.env)"
+        return None, (
+            "No AI provider configured - connect ChatGPT in Settings -> AI "
+            "or set OPENAI_API_KEY in backend/.env"
+        )
     errors = [
         {"rule": m.get("rule"), "line": m.get("line"), "message": m.get("message")}
         for m in (messages or [])[:10]
     ]
-    payload = {
-        "model": AI_MODEL,
-        "temperature": 0,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": _SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": json.dumps(
-                    {"file": rel_file, "errors": errors, "code": code}
-                ),
-            },
-        ],
-    }
-    try:
-        with httpx.Client(timeout=AI_TIMEOUT) as client:
-            resp = client.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
-                json=payload,
+    user_content = json.dumps({"file": rel_file, "errors": errors, "code": code})
+
+    if chatgpt_local.is_connected():
+        try:
+            fixed = chatgpt_local.generate_text_sync(
+                instructions=_SYSTEM_PROMPT,
+                messages=[{"role": "user", "content": user_content}],
+                timeout=AI_TIMEOUT,
             )
-    except Exception as exc:
-        logger.warning("OpenAI fix request failed: %s", type(exc).__name__)
-        return None, "could not reach OpenAI — try again"
-    if resp.status_code == 401:
-        return None, "OpenAI rejected the API key — check OPENAI_API_KEY"
-    if resp.status_code == 429:
-        return None, "OpenAI rate limit hit — try again in a minute"
-    if resp.status_code != 200:
-        return None, f"OpenAI returned status {resp.status_code}"
+        except chatgpt_local.ChatGPTError as exc:
+            return None, str(exc)
+        except Exception as exc:
+            logger.warning("ChatGPT local fix request failed: %s", type(exc).__name__)
+            return None, "ChatGPT request failed - try again"
+    else:
+        payload = {
+            "model": AI_MODEL,
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": user_content},
+            ],
+        }
+        try:
+            with httpx.Client(timeout=AI_TIMEOUT) as client:
+                resp = client.post(
+                    "https://api.openai.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
+                    json=payload,
+                )
+        except Exception as exc:
+            logger.warning("OpenAI fix request failed: %s", type(exc).__name__)
+            return None, "could not reach OpenAI - try again"
+        if resp.status_code == 401:
+            return None, "OpenAI rejected the API key - check OPENAI_API_KEY"
+        if resp.status_code == 429:
+            return None, "OpenAI rate limit hit - try again in a minute"
+        if resp.status_code != 200:
+            return None, f"OpenAI returned status {resp.status_code}"
+        try:
+            fixed = resp.json()["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError, AttributeError):
+            return None, "OpenAI returned an unusable response"
+
     try:
-        fixed = resp.json()["choices"][0]["message"]["content"]
-        fixed_code = json.loads(fixed.strip())["fixed_code"]
-    except (KeyError, IndexError, json.JSONDecodeError, TypeError, AttributeError):
-        return None, "OpenAI returned an unusable response"
+        fixed_code = _parse_fixed_code(fixed)
+    except (KeyError, TypeError, AttributeError, json.JSONDecodeError):
+        return None, "AI returned an unusable response"
     if not isinstance(fixed_code, str) or not fixed_code.strip():
-        return None, "OpenAI returned an empty fix"
+        return None, "AI returned an empty fix"
     if len(fixed_code) > 3 * max(len(code), 1):
-        return None, "OpenAI returned a suspiciously large rewrite — discarded"
+        return None, "AI returned a suspiciously large rewrite - discarded"
     return fixed_code, None
 
 

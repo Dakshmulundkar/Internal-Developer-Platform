@@ -3,6 +3,7 @@
 import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 
 from database import supabase
 from dependencies import get_current_user, get_user_project_ids
@@ -20,7 +21,7 @@ async def start_rollback(
     current_user=Depends(get_current_user),
 ):
     """Initiate a rollback and kick off background polling."""
-    project_ids = get_user_project_ids(str(current_user.id))
+    project_ids = await run_in_threadpool(get_user_project_ids, str(current_user.id))
     if body.project_id not in project_ids:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -46,7 +47,7 @@ async def start_rollback(
 
 
 @router.get("/{rollback_id}", response_model=RollbackResponse)
-async def get_rollback(rollback_id: str, current_user=Depends(get_current_user)):
+def get_rollback(rollback_id: str, current_user=Depends(get_current_user)):
     """Fetch the current status of a rollback operation."""
     project_ids = get_user_project_ids(str(current_user.id))
     res = supabase.table("rollback_operations").select("*").eq("id", rollback_id).single().execute()

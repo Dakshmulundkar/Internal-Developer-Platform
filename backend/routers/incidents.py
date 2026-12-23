@@ -1,11 +1,14 @@
 """Incidents router — full implementation."""
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from database import supabase
+from database import execute_async, select_projected, supabase
+from pagination import PageLimit, PageOffset, paginate
 from dependencies import get_current_user, get_user_project_ids
 from models.incident import (
     CommentCreate,
@@ -19,6 +22,9 @@ from services import ai_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+_INCIDENT_FIELDS = ",".join(
+    field for field in IncidentResponse.model_fields if field not in {"comments", "timeline", "feedback"}
+)
 
 
 def _user_project_ids(user_id: str) -> list[str]:
@@ -74,69 +80,91 @@ def _security_audit(
 
 
 @router.get("", response_model=list[IncidentResponse])
-async def list_incidents(
+def list_incidents(
     project_id: str = None,
     service_id: str = None,
     severity: str = None,
     status: str = None,
     source: str = None,
     current_user=Depends(get_current_user),
+    limit: PageLimit = None,
+    offset: PageOffset = 0,
 ):
     """Return incidents for the authenticated user's projects, optionally filtered."""
     project_ids = _user_project_ids(str(current_user.id))
     if not project_ids:
         return []
 
-    query = supabase.table("incidents").select("*").in_("project_id", project_ids)
-    if project_id:
-        query = query.eq("project_id", project_id)
-    if service_id:
-        query = query.eq("service_id", service_id)
-    if severity:
-        query = query.eq("severity", severity)
-    if status:
-        query = query.eq("status", status)
-    if source:
-        query = query.eq("source", source)
-    res = query.order("created_at", desc=True).execute()
+    def fetch(fields):
+        query = supabase.table("incidents").select(fields).in_("project_id", project_ids)
+        for column, value in (
+            ("project_id", project_id), ("service_id", service_id), ("severity", severity),
+            ("status", status), ("source", source),
+        ):
+            if value:
+                query = query.eq(column, value)
+        return paginate(query.order("created_at", desc=True), limit, offset).execute()
+
+    res = select_projected(fetch, _INCIDENT_FIELDS)
     return res.data or []
 
 
 @router.get("/{incident_id}", response_model=IncidentResponse)
 async def get_incident(incident_id: str, current_user=Depends(get_current_user)):
     """Fetch a single incident with its comments and timeline."""
-    project_ids = _user_project_ids(str(current_user.id))
-    res = supabase.table("incidents").select("*").eq("id", incident_id).single().execute()
-    if not res.data or res.data.get("project_id") not in project_ids:
+    project_ids = await run_in_threadpool(_user_project_ids, str(current_user.id))
+    if not project_ids:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    def scoped(fields):
+        return (supabase.table("incidents").select(fields).eq("id", incident_id)
+                .in_("project_id", project_ids))
+
+    query = scoped("*,comments:incident_comments(*),timeline:incident_timeline(*),feedback:incident_feedback(*)")
+    # In this SDK order(foreign_table=...) sorts parents, not the embedded array.
+    query.params = query.params.add("feedback.order", "created_at.desc")
+    try:
+        res = await execute_async(query.limit(1))
+    except Exception as exc:
+        # Legacy schemas may lack feedback or a relationship in the schema cache.
+        # Keep the separate reads and optional feedback behavior in that case.
+        if getattr(exc, "code", None) not in {"PGRST200", "PGRST201", "PGRST205", "42P01", "42501"}:
+            raise
+        res = await execute_async(scoped("*").limit(1))
+    if not res.data or res.data[0].get("project_id") not in project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
 
-    incident = dict(res.data)
+    incident = dict(res.data[0])
+    if all(key in incident for key in ("comments", "timeline", "feedback")):
+        return incident
 
-    comments_res = supabase.table("incident_comments").select("*").eq("incident_id", incident_id).execute()
-    incident["comments"] = comments_res.data or []
+    comments, timeline, feedback = await asyncio.gather(
+        execute_async(supabase.table("incident_comments").select("*").eq("incident_id", incident_id)),
+        execute_async(supabase.table("incident_timeline").select("*").eq("incident_id", incident_id)),
+        _feedback_history(incident_id),
+    )
+    incident.update(comments=comments.data or [], timeline=timeline.data or [], feedback=feedback)
+    return incident
 
-    timeline_res = supabase.table("incident_timeline").select("*").eq("incident_id", incident_id).execute()
-    incident["timeline"] = timeline_res.data or []
 
+async def _feedback_history(incident_id: str) -> list:
     # Feedback history (newest first). Missing table = pre-migration graceful skip.
     try:
-        fb_res = supabase.table("incident_feedback").select("*").eq(
-            "incident_id", incident_id).order("created_at", desc=True).execute()
-        incident["feedback"] = fb_res.data or []
+        fb_res = await execute_async(supabase.table("incident_feedback").select("*").eq(
+            "incident_id", incident_id).order("created_at", desc=True))
+        return fb_res.data or []
     except Exception as exc:
         logger.warning("incident_feedback read skipped (run incident_feedback_schema.sql): %s", exc)
-        incident["feedback"] = []
-
-    return incident
+        return []
 
 
 @router.post("", response_model=IncidentResponse, status_code=status.HTTP_201_CREATED)
 async def create_incident(body: IncidentCreate, current_user=Depends(get_current_user)):
     """Manually create an incident."""
-    project_ids = _user_project_ids(str(current_user.id))
+    project_ids = await run_in_threadpool(_user_project_ids, str(current_user.id))
     if body.project_id not in project_ids:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
-    res = supabase.table("incidents").insert(body.model_dump()).execute()
+    res = await execute_async(supabase.table("incidents").insert(body.model_dump()))
     if not res.data:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Failed to create incident")
 
@@ -169,18 +197,18 @@ async def create_incident(body: IncidentCreate, current_user=Depends(get_current
 @router.post("/{incident_id}/resolve")
 async def resolve_incident(incident_id: str, current_user=Depends(get_current_user)):
     """Mark an incident as resolved."""
-    project_ids = _user_project_ids(str(current_user.id))
-    inc = supabase.table("incidents").select("*").eq("id", incident_id).single().execute()
+    project_ids = await run_in_threadpool(_user_project_ids, str(current_user.id))
+    inc = await execute_async(supabase.table("incidents").select("*").eq("id", incident_id).single())
     if not inc.data or inc.data.get("project_id") not in project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
 
     now = datetime.now(timezone.utc).isoformat()
-    res = supabase.table("incidents").update({"status": "resolved", "resolved_at": now}).eq("id", incident_id).execute()
-    _timeline(incident_id, f"Incident resolved by {_actor(current_user)}", "resolve")
+    res = await execute_async(supabase.table("incidents").update({"status": "resolved", "resolved_at": now}).eq("id", incident_id))
+    await run_in_threadpool(_timeline, incident_id, f"Incident resolved by {_actor(current_user)}", "resolve")
 
     # Security incidents keep an immutable audit trail
     if inc.data.get("source") == "security_triage":
-        _security_audit(
+        await run_in_threadpool(_security_audit,
             incident_id=incident_id,
             service_id=inc.data.get("service_id"),
             project_id=inc.data.get("project_id"),
@@ -225,14 +253,14 @@ async def ignore_incident(
     current_user=Depends(get_current_user),
 ):
     """Ignore an incident with a reason."""
-    project_ids = _user_project_ids(str(current_user.id))
-    inc = supabase.table("incidents").select("*").eq("id", incident_id).single().execute()
+    project_ids = await run_in_threadpool(_user_project_ids, str(current_user.id))
+    inc = await execute_async(supabase.table("incidents").select("*").eq("id", incident_id).single())
     if not inc.data or inc.data.get("project_id") not in project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
 
     ignored_reason = body.get("ignored_reason", "")
-    res = supabase.table("incidents").update({"status": "resolved", "ignored_reason": ignored_reason}).eq("id", incident_id).execute()
-    _timeline(
+    res = await execute_async(supabase.table("incidents").update({"status": "resolved", "ignored_reason": ignored_reason}).eq("id", incident_id))
+    await run_in_threadpool(_timeline,
         incident_id,
         f"Ignored by {_actor(current_user)}: {ignored_reason or 'no reason given'}",
         "ignore",
@@ -240,7 +268,7 @@ async def ignore_incident(
 
     # Security incidents keep an immutable audit trail
     if inc.data.get("source") == "security_triage":
-        _security_audit(
+        await run_in_threadpool(_security_audit,
             incident_id=incident_id,
             service_id=inc.data.get("service_id"),
             project_id=inc.data.get("project_id"),
@@ -270,8 +298,8 @@ async def add_comment(
     current_user=Depends(get_current_user),
 ):
     """Add a comment to an incident."""
-    project_ids = _user_project_ids(str(current_user.id))
-    inc = supabase.table("incidents").select("*").eq("id", incident_id).single().execute()
+    project_ids = await run_in_threadpool(_user_project_ids, str(current_user.id))
+    inc = await execute_async(supabase.table("incidents").select("*").eq("id", incident_id).single())
     if not inc.data or inc.data.get("project_id") not in project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
 
@@ -283,8 +311,8 @@ async def add_comment(
         "user_name": user_name,
         "content": body.content,
     }
-    comment_res = supabase.table("incident_comments").insert(comment_row).execute()
-    _timeline(
+    comment_res = await execute_async(supabase.table("incident_comments").insert(comment_row))
+    await run_in_threadpool(_timeline,
         incident_id,
         f"Comment added by {user_name}: {body.content[:60]}",
         "comment",
@@ -299,8 +327,8 @@ async def submit_feedback(
     current_user=Depends(get_current_user),
 ):
     """Submit feedback for an incident — history row + latest-column mirror."""
-    project_ids = _user_project_ids(str(current_user.id))
-    inc = supabase.table("incidents").select("project_id").eq("id", incident_id).single().execute()
+    project_ids = await run_in_threadpool(_user_project_ids, str(current_user.id))
+    inc = await execute_async(supabase.table("incidents").select("project_id").eq("id", incident_id).single())
     if not inc.data or inc.data.get("project_id") not in project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
 
@@ -308,7 +336,7 @@ async def submit_feedback(
     updates: dict = {"feedback_is_real": body.is_real}
     if body.comment is not None:
         updates["feedback_comment"] = body.comment
-    supabase.table("incidents").update(updates).eq("id", incident_id).execute()
+    await execute_async(supabase.table("incidents").update(updates).eq("id", incident_id))
 
     # History row so "who said what" survives; missing table = pre-migration fallback.
     row: dict = {
@@ -319,13 +347,13 @@ async def submit_feedback(
         "comment": body.comment or "",
     }
     try:
-        fb_res = supabase.table("incident_feedback").insert(row).execute()
+        fb_res = await execute_async(supabase.table("incident_feedback").insert(row))
         if fb_res.data:
             row = dict(fb_res.data[0])
     except Exception as exc:
         logger.warning("incident_feedback insert skipped (run incident_feedback_schema.sql): %s", exc)
 
-    _timeline(
+    await run_in_threadpool(_timeline,
         incident_id,
         f"Feedback by {_actor(current_user)}: "
         + ("real incident" if body.is_real else "false positive"),
@@ -341,8 +369,8 @@ async def update_incident(
     current_user=Depends(get_current_user),
 ):
     """Partially update incident fields."""
-    project_ids = _user_project_ids(str(current_user.id))
-    inc = supabase.table("incidents").select("*").eq("id", incident_id).single().execute()
+    project_ids = await run_in_threadpool(_user_project_ids, str(current_user.id))
+    inc = await execute_async(supabase.table("incidents").select("*").eq("id", incident_id).single())
     if not inc.data or inc.data.get("project_id") not in project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
 
@@ -350,22 +378,23 @@ async def update_incident(
     if not updates:
         return {**inc.data, "comments": [], "timeline": []}
 
-    res = supabase.table("incidents").update(updates).eq("id", incident_id).execute()
+    res = await execute_async(supabase.table("incidents").update(updates).eq("id", incident_id))
     incident = dict(res.data[0]) if res.data else dict(inc.data)
 
     # Assign trail: only when the assignee actually changed.
     new_assignee = updates.get("assigned_to")
     if new_assignee is not None and new_assignee != inc.data.get("assigned_to"):
-        _timeline(
+        await run_in_threadpool(_timeline,
             incident_id,
             f"Assigned to {new_assignee} by {_actor(current_user)}",
             "assign",
         )
 
-    comments_res = supabase.table("incident_comments").select("*").eq("incident_id", incident_id).execute()
-    incident["comments"] = comments_res.data or []
-    timeline_res = supabase.table("incident_timeline").select("*").eq("incident_id", incident_id).execute()
-    incident["timeline"] = timeline_res.data or []
+    comments, timeline = await asyncio.gather(
+        execute_async(supabase.table("incident_comments").select("*").eq("incident_id", incident_id)),
+        execute_async(supabase.table("incident_timeline").select("*").eq("incident_id", incident_id)),
+    )
+    incident.update(comments=comments.data or [], timeline=timeline.data or [])
 
     # Push the state change to the whole project team in real time so a ticket
     # accepted / re-assigned / fixed by one member updates everyone's board.
@@ -384,8 +413,8 @@ async def remediate_incident(incident_id: str, current_user=Depends(get_current_
     never canned seed text. Falls back to a labeled-generic list only when the
     AI backend is unreachable.
     """
-    project_ids = _user_project_ids(str(current_user.id))
-    inc = supabase.table("incidents").select("*").eq("id", incident_id).single().execute()
+    project_ids = await run_in_threadpool(_user_project_ids, str(current_user.id))
+    inc = await execute_async(supabase.table("incidents").select("*").eq("id", incident_id).single())
     if not inc.data or inc.data.get("project_id") not in project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
     incident = inc.data
@@ -398,9 +427,9 @@ async def remediate_incident(incident_id: str, current_user=Depends(get_current_
     failed_stage = ""
     if incident.get("deployment_id"):
         try:
-            dep = supabase.table("deployments").select(
+            dep = await execute_async(supabase.table("deployments").select(
                 "error_message,provider,branch,version,stages").eq(
-                "id", incident["deployment_id"]).single().execute()
+                "id", incident["deployment_id"]).single())
             if dep.data:
                 deployment = dep.data
                 stages = deployment.get("stages") or []
