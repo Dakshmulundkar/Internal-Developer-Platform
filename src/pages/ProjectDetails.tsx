@@ -70,6 +70,11 @@ export const ProjectDetails: React.FC = () => {
   }
 
   const projectDeploys = deployments.filter((d: any) => d.projectId === project.id);
+  const renderProject = project.provider === 'render';
+  const renderLinks = projectDeploys.filter(d => d.provider === 'render' && d.status === 'ready'
+    && /^https:\/\/[a-z0-9-]+\.onrender\.com(?:\/health)?\/?$/i.test(d.url ?? ''));
+  const webUrl = renderLinks.find(d => !d.url?.includes('/health'))?.url;
+  const apiHealth = renderLinks.find(d => d.url?.includes('/health'))?.url;
   const projectIncidents = incidents.filter((i: any) => i.projectId === project.id);
   const projectAlerts = monitoringAlerts.filter((a: any) => a.projectId === project.id);
   const projectSentryIssues = (sentryIssues || []).filter((i: any) => i.projectId === project.id);
@@ -171,6 +176,22 @@ export const ProjectDetails: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="portal-panel p-5 lg:col-span-2 space-y-4">
             <p className="text-xs text-zinc-400 leading-relaxed">{project.description}</p>
+            {renderProject ? (
+              <div className="space-y-3 text-xs">
+                <a href={`https://github.com/${encodeURIComponent(project.repoOwner)}/${encodeURIComponent(project.repoName)}/tree/${project.branch.split('/').map(encodeURIComponent).join('/')}`}
+                  target="_blank" rel="noreferrer" className="flex items-center gap-2 text-zinc-300 hover:underline">
+                  <SiGithub size={14} className="shrink-0" />
+                  <span className="break-all">{project.repoOwner}/{project.repoName}</span>
+                  <ExternalLink size={12} className="shrink-0" />
+                </a>
+                <p className="text-zinc-400">Production branch <code className="text-zinc-200 break-all">{project.branch}</code></p>
+                <div className="flex flex-wrap gap-3">
+                  {webUrl && <a className="portal-primary px-3 py-2 flex items-center gap-2" href={webUrl} target="_blank" rel="noreferrer">Visit App <ExternalLink size={12} /></a>}
+                  {apiHealth && <a className="portal-secondary px-3 py-2 flex items-center gap-2" href={apiHealth} target="_blank" rel="noreferrer">API health <ExternalLink size={12} /></a>}
+                </div>
+                <p className="text-zinc-500">Deployment history imported from Render. Manage releases in Render.</p>
+              </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-white/[0.02] p-4 rounded-lg border border-white/[0.06] text-xs">
               <div className="space-y-2">
                 <div className="flex justify-between">
@@ -197,11 +218,16 @@ export const ProjectDetails: React.FC = () => {
                 </div>
               </div>
             </div>
+            )}
             <div className="flex flex-wrap gap-3 border-t border-white/[0.06] pt-4">
-              <button onClick={() => navigateTo('rollback-recovery', { projectId: project.id })}
+              {renderProject ? (
+                <button onClick={() => setActiveTab('deployments')} className="portal-secondary px-3 py-2 text-xs flex items-center gap-2">
+                  <History size={14} />View deployments
+                </button>
+              ) : <button onClick={() => navigateTo('rollback-recovery', { projectId: project.id })}
                 className="portal-primary font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5">
                 <RefreshCw size={14} />Initiate Rollback Recovery
-              </button>
+              </button>}
               {project.status === 'failed' && (
                 <button onClick={() => navigateTo('ai-assistant', { projectId: project.id, deploymentId: projectDeploys[0]?.id })}
                   className="bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 text-red-400 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5">

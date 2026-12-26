@@ -1,4 +1,4 @@
-import { SiNetlify, SiVercel } from 'react-icons/si';
+import { SiNetlify, SiRender, SiVercel } from 'react-icons/si';
 import React, { useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { Search, ChevronRight, History, RefreshCw } from 'lucide-react';
@@ -70,6 +70,7 @@ export const Deployments: React.FC = () => {
               <option value="all">All Providers</option>
               <option value="vercel">Vercel</option>
               <option value="netlify">Netlify</option>
+              <option value="render">Render</option>
             </select>
 
             <select
@@ -149,7 +150,7 @@ export const Deployments: React.FC = () => {
                     <td className="p-4 font-semibold text-white">
                       <button className="text-left hover:underline" onClick={() => navigateTo('deployment-details', { deploymentId: deploy.id })}>{deploy.projectName}</button>
                       <span className="text-[10px] text-zinc-500 capitalize mt-1 flex items-center gap-1.5">
-                        {deploy.provider === 'netlify' ? <SiNetlify /> : <SiVercel />} {deploy.provider}
+                        {deploy.provider === 'render' ? <SiRender /> : deploy.provider === 'netlify' ? <SiNetlify /> : <SiVercel />} {deploy.provider}
                       </span>
                     </td>
 

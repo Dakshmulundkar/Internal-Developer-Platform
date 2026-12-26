@@ -1,4 +1,4 @@
-import { SiNetlify, SiVercel } from 'react-icons/si';
+import { SiNetlify, SiRender, SiVercel } from 'react-icons/si';
 import { PluginIcon } from '../components/PluginIcon';
 import { SiGithub } from 'react-icons/si';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
@@ -151,6 +151,7 @@ export const Projects: React.FC = () => {
           
           <div className="flex items-center gap-2">
             <select
+              aria-label="Filter projects by provider"
               value={providerFilter}
               onChange={(e) => setProviderFilter(e.target.value)}
               className="bg-black/30 border border-white/[0.06] text-zinc-300 focus:outline-none focus:border-white/20 rounded-md p-2 text-xs"
@@ -158,6 +159,7 @@ export const Projects: React.FC = () => {
               <option value="all">All Providers</option>
               <option value="vercel">Vercel</option>
               <option value="netlify">Netlify</option>
+              <option value="render">Render</option>
             </select>
 
             <select
@@ -217,7 +219,7 @@ export const Projects: React.FC = () => {
               {/* Card Header */}
               <div className="p-5 border-b border-white/[0.06]">
                 <div className="flex justify-between items-center gap-2 mb-2">
-                  <span className="project-mark">{project.provider === 'netlify' ? <SiNetlify /> : <SiVercel />}</span>
+                  <span className="project-mark">{project.provider === 'render' ? <SiRender /> : project.provider === 'netlify' ? <SiNetlify /> : <SiVercel />}</span>
                   <h4 className="font-semibold text-white text-sm truncate flex-1">
                     {project.name}
                   </h4>
@@ -254,9 +256,9 @@ export const Projects: React.FC = () => {
                 {/* Repository details */}
                 <div className="flex justify-between text-xs">
                   <span className="text-zinc-500">Repository</span>
-                  <div className="flex items-center gap-1 font-mono text-[10px] text-zinc-300">
-                    <SiGithub size={14} className="text-zinc-400" />
-                    <span>{project.repoOwner}/{project.repoName}</span>
+                  <div className="flex items-center justify-end gap-1 min-w-0 pl-2 font-mono text-[10px] text-zinc-300">
+                    <SiGithub size={14} className="text-zinc-400 shrink-0" />
+                    <span className="truncate" title={`${project.repoOwner}/${project.repoName}`}>{project.repoOwner}/{project.repoName}</span>
                   </div>
                 </div>
 

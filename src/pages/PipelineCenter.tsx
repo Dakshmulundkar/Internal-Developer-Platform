@@ -1001,6 +1001,7 @@ export const PipelineCenter: React.FC = () => {
               <option value="all">All Platforms</option>
               <option value="vercel">Vercel</option>
               <option value="netlify">Netlify</option>
+              <option value="render">Render</option>
             </select>
           </div>
 
@@ -1014,7 +1015,7 @@ export const PipelineCenter: React.FC = () => {
                 rollbackQueued={queued.get(d.id)}
                 incidentsCount={counts.incidents.get(d.id) ?? 0}
                 alertsCount={counts.alerts.get(d.id) ?? 0}
-                providerConnected={providerConnected}
+                providerConnected={d.provider === 'render' || providerConnected}
                 expanded={expandedId === d.id}
                 onToggle={() => setExpandedId(expandedId === d.id ? null : d.id)}
                 onRollback={() => setRollbackDep(d)}

@@ -11,7 +11,7 @@ export interface User {
   connectedNetlify?: boolean;
 }
 
-export type ProviderType = 'vercel' | 'netlify';
+export type ProviderType = 'vercel' | 'netlify' | 'render';
 export type EnvironmentType = 'production' | 'staging' | 'preview';
 export type DeploymentStatus = 'queued' | 'building' | 'ready' | 'failed' | 'canceled' | 'rolled_back';
 
