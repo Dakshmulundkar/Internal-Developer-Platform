@@ -203,7 +203,9 @@ async def resolve_incident(incident_id: str, current_user=Depends(get_current_us
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
 
     now = datetime.now(timezone.utc).isoformat()
-    res = await execute_async(supabase.table("incidents").update({"status": "resolved", "resolved_at": now}).eq("id", incident_id))
+    res = await execute_async(supabase.table("incidents").update({
+        "status": "resolved", "resolved_at": now, "ignored_reason": None,
+    }).eq("id", incident_id))
     await run_in_threadpool(_timeline, incident_id, f"Incident resolved by {_actor(current_user)}", "resolve")
 
     # Security incidents keep an immutable audit trail
@@ -377,6 +379,11 @@ async def update_incident(
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if not updates:
         return {**inc.data, "comments": [], "timeline": []}
+
+    if updates.get("status") == "resolved" and "ignored_reason" not in updates:
+        updates.update(resolved_at=datetime.now(timezone.utc).isoformat(), ignored_reason=None)
+    elif updates.get("status") in ("open", "investigating"):
+        updates.update(resolved_at=None, ignored_reason=None)
 
     res = await execute_async(supabase.table("incidents").update(updates).eq("id", incident_id))
     incident = dict(res.data[0]) if res.data else dict(inc.data)

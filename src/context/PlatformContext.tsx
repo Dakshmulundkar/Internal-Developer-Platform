@@ -13,6 +13,7 @@ import {
 } from '../data/seedData';
 import { avatarDataUri } from '../lib/avatar';
 import { reconcileAlerts } from '../lib/monitoringAlerts';
+import { normalizeStages } from '../lib/pipelineStages';
 
 const mapRemoteAlert = (r: Record<string, unknown>): MonitoringAlert => ({
   id: r.id as string,
@@ -483,38 +484,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const mapRemoteDeployment = (r: Record<string, unknown>, projectName?: string): Deployment => {
     // stages/logs may arrive as JSON strings (text columns) or malformed rows —
     // normalize so a single bad row can never blank the pipelines page.
-    let stages: Deployment['stages'] = undefined;
-    const rawStages = r.stages;
-    if (typeof rawStages === 'string') {
-      try {
-        const parsed: unknown = JSON.parse(rawStages);
-        if (Array.isArray(parsed)) {
-          stages = parsed
-            .filter((s): s is { name: string; status: string; durationMs: number } =>
-              !!s && typeof s === 'object' && typeof (s as { name?: unknown }).name === 'string')
-            .map(s => ({
-              name: String(s.name),
-              status: (['pending', 'running', 'success', 'failed'] as string[]).includes(String(s.status))
-                ? String(s.status) as 'pending' | 'running' | 'success' | 'failed'
-                : 'pending' as const,
-              durationMs: Number(s.durationMs) || 0,
-            }));
-        }
-      } catch { /* keep undefined → UI falls back to defaults */ }
-    } else if (Array.isArray(rawStages)) {
-      stages = rawStages
-        .filter(s => !!s && typeof s === 'object' && typeof (s as { name?: unknown }).name === 'string')
-        .map(s => {
-          const o = s as { name?: unknown; status?: unknown; durationMs?: unknown };
-          return {
-            name: String(o.name),
-            status: (['pending', 'running', 'success', 'failed'] as string[]).includes(String(o.status))
-              ? String(o.status) as 'pending' | 'running' | 'success' | 'failed'
-              : 'pending' as const,
-            durationMs: Number(o.durationMs) || 0,
-          };
-        });
-    }
+    const stages = normalizeStages(r.stages);
     let logs: string[] | undefined = undefined;
     if (typeof r.logs === 'string') {
       logs = r.logs.split('\n');
@@ -537,7 +507,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     createdAt: (r.created_at as string) || new Date().toISOString(),
     url: r.url as string | undefined,
     errorMessage: r.error_message as string | undefined,
-    stages,
+    stages: stages.length ? stages : undefined,
     logs,
   };
   };

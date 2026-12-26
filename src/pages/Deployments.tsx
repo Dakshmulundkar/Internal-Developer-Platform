@@ -1,7 +1,7 @@
 import { SiNetlify, SiRender, SiVercel } from 'react-icons/si';
 import React, { useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
-import { Search, ChevronRight, History, RefreshCw } from 'lucide-react';
+import { Search, History, RefreshCw } from 'lucide-react';
 import type { DeploymentStatus } from '../types/platform';
 
 export const Deployments: React.FC = () => {
@@ -112,13 +112,12 @@ export const Deployments: React.FC = () => {
                 <th className="p-4">Status</th>
                 <th className="p-4">Duration</th>
                 <th className="p-4">Deployed date</th>
-                <th className="p-4 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06] text-zinc-300">
               {filteredDeploys.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-6 sm:p-12 text-center text-zinc-500">
+                  <td colSpan={7} className="p-6 sm:p-12 text-center text-zinc-500">
                     <History size={28} className="mx-auto mb-3 text-zinc-600" />
                     <p className="text-xs font-semibold text-zinc-300">No Matching Deployments</p>
                     <p className="text-[11px] text-zinc-500 mt-1 max-w-sm mx-auto">
@@ -145,10 +144,12 @@ export const Deployments: React.FC = () => {
               ) : (
 
                 filteredDeploys.map((deploy) => (
-                  <tr key={deploy.id} className="deployment-entry group transition-all">
+                  <tr key={deploy.id} className="deployment-entry cursor-pointer transition-colors"
+                    onClick={() => navigateTo('deployment-details', { deploymentId: deploy.id })}>
                     {/* Project & Provider */}
                     <td className="p-4 font-semibold text-white">
-                      <button className="text-left hover:underline" onClick={() => navigateTo('deployment-details', { deploymentId: deploy.id })}>{deploy.projectName}</button>
+                      <button type="button" className="text-left hover:underline"
+                        aria-label={`Open deployment ${deploy.version} for ${deploy.projectName}`}>{deploy.projectName}</button>
                       <span className="text-[10px] text-zinc-500 capitalize mt-1 flex items-center gap-1.5">
                         {deploy.provider === 'render' ? <SiRender /> : deploy.provider === 'netlify' ? <SiNetlify /> : <SiVercel />} {deploy.provider}
                       </span>
@@ -197,16 +198,6 @@ export const Deployments: React.FC = () => {
                       </span>
                     </td>
 
-                    {/* Actions */}
-                    <td className="p-4 text-right">
-                      <button
-                        onClick={() => navigateTo('deployment-details', { deploymentId: deploy.id })}
-                        className="text-[11px] font-medium text-zinc-400 hover:text-zinc-200 flex items-center gap-0.5 justify-end ml-auto group-hover:translate-x-0.5 transition-transform"
-                      >
-                        Details
-                        <ChevronRight size={14} />
-                      </button>
-                    </td>
                   </tr>
                 ))
               )}

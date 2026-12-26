@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gateStages, normalizeStages, resolveStageStatus } from './pipelineStages';
+import { gateStages, normalizeStages, pipelineProgress, stageNames, type DeployStage } from './pipelineStages';
 
 describe('normalizeStages', () => {
   it('passes valid arrays through with statuses validated', () => {
@@ -55,18 +55,28 @@ describe('gateStages', () => {
   });
 });
 
-describe('resolveStageStatus', () => {
-  const map = new Map([['build', 'success']]);
+describe('pipelineProgress', () => {
+  const stages = (...states: DeployStage['status'][]) => states.map((status, i) =>
+    ({ name: stageNames[i], status, durationMs: i + 1 }));
 
-  it('reads the map case-insensitively via caller keys', () => {
-    expect(resolveStageStatus('Build', map, false)).toBe('success');
-    expect(resolveStageStatus('Deploy', map, false)).toBe('pending');
+  it('shows three completed stages after an abort during deploy', () => {
+    const result = pipelineProgress({ status: 'canceled', stages: stages('success','success','success','running') });
+    expect(result.map(s => s.status)).toEqual(['success','success','success','pending']);
   });
 
-  it('forces deploy pending without a provider', () => {
-    expect(resolveStageStatus('Deploy', new Map([['deploy', 'failed']]), true)).toBe('pending');
-    expect(resolveStageStatus('Deploy', new Map([['deploy', 'failed']]), false)).toBe('failed');
-    // non-deploy stages ignore the override
-    expect(resolveStageStatus('Build', new Map([['build', 'failed']]), true)).toBe('failed');
+  it('stops at a failed test even when rows arrive out of order', () => {
+    const result = pipelineProgress({ status: 'failed', stages: stages('success','success','failed','success').reverse() });
+    expect(result.map(s => s.status)).toEqual(['success','success','failed','pending']);
+    expect(result[2].durationMs).toBe(3);
+  });
+
+  it('keeps reported deployment results independent of current credentials', () => {
+    const result = pipelineProgress({ status: 'ready', stages: stages('success','success','success','success') });
+    expect(result.every(s => s.status === 'success')).toBe(true);
+  });
+
+  it('does not invent security or test results for a provider-only release', () => {
+    expect(pipelineProgress({ status: 'ready' }).map(s => s.status)).toEqual(['pending','pending','pending','success']);
+    expect(pipelineProgress({ status: 'canceled' }).every(s => s.status === 'pending')).toBe(true);
   });
 });

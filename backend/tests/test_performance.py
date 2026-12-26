@@ -352,7 +352,7 @@ def test_failed_batch_keeps_individual_successes(db, monkeypatch):
     assert db.written == [rows[0], rows[2]]
 
 
-def test_default_deployment_payload_skips_large_columns(db, monkeypatch):
+def test_deployment_payload_includes_stages_without_logs(db, monkeypatch):
     fields = []
 
     def select(self, columns, **kwargs):
@@ -364,7 +364,17 @@ def test_default_deployment_payload_skips_large_columns(db, monkeypatch):
     result = deployments.list_deployments(current_user=SimpleNamespace(id="u1"))
     assert len(result) == 50
     assert fields == [",".join(deployments.DeploymentResponse.model_fields)]
-    assert "logs" not in fields[0] and "stages" not in fields[0]
+    assert "logs" not in fields[0] and "stages" in fields[0]
+
+
+def test_stage_summary_filters_private_fields_and_handles_legacy_json():
+    def stages(value):
+        return deployments.DeploymentResponse(id="d", project_id="p", stages=value).model_dump()["stages"]
+
+    expected = [{"name": "Test", "status": "failed", "durationMs": 5}]
+    assert stages([None, {"name": "Test", "status": "failed", "duration_ms": 5, "logs": "private"}]) == expected
+    assert stages('[{"name":"Test","status":"failed","durationMs":5}]') == expected
+    assert stages("not json") is None
 
 
 def test_scheduler_skips_old_tick_after_cron_change(db, monkeypatch):

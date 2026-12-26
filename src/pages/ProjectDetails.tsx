@@ -72,6 +72,10 @@ export const ProjectDetails: React.FC = () => {
 
   const projectDeploys = deployments.filter((d: any) => d.projectId === project.id);
   const renderProject = project.provider === 'render';
+  // Some older projects saved the entire clone URL in repoName.
+  const repoPath = project.repoName.trim().replace(/^(?:https?:\/\/(?:www\.)?github\.com\/|git@github\.com:)/i, '')
+    .split(/[?#]/)[0].replace(/\/+$/, '').replace(/\.git$/i, '');
+  const repository = repoPath.includes('/') ? repoPath : [project.repoOwner, repoPath].filter(Boolean).join('/');
   const renderLinks = projectDeploys.filter(d => d.provider === 'render' && d.status === 'ready'
     && /^https:\/\/[a-z0-9-]+\.onrender\.com(?:\/health)?\/?$/i.test(d.url ?? ''));
   // A synced API release carries its service root, just like a static site.
@@ -131,7 +135,7 @@ export const ProjectDetails: React.FC = () => {
 
       {/* Title row */}
       <div className="flex flex-wrap gap-4 items-start justify-between">
-        <div>
+        <div className="min-w-0 [overflow-wrap:anywhere]">
           <div className="flex items-center gap-2 mb-1">
             <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase ${
               project.provider === 'vercel' ? 'bg-black/40 text-zinc-200 border border-white/10' : 'bg-teal-500/10 text-teal-400 border border-teal-500/20'
@@ -177,14 +181,14 @@ export const ProjectDetails: React.FC = () => {
       {/* ── OVERVIEW TAB ── */}
       {activeTab === 'overview' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="portal-panel p-5 lg:col-span-2 space-y-4">
-            <p className="text-xs text-zinc-400 leading-relaxed">{project.description}</p>
+          <div className="portal-panel min-w-0 p-5 lg:col-span-2 space-y-4">
+            {project.description && <p className="text-xs text-zinc-400 leading-relaxed [overflow-wrap:anywhere]">{project.description}</p>}
             {renderProject ? (
               <div className="space-y-3 text-xs">
-                <a href={`https://github.com/${encodeURIComponent(project.repoOwner)}/${encodeURIComponent(project.repoName)}/tree/${project.branch.split('/').map(encodeURIComponent).join('/')}`}
+                <a href={`https://github.com/${repository.split('/').map(encodeURIComponent).join('/')}/tree/${project.branch.split('/').map(encodeURIComponent).join('/')}`}
                   target="_blank" rel="noreferrer" className="flex items-center gap-2 text-zinc-300 hover:underline">
                   <SiGithub size={14} className="shrink-0" />
-                  <span className="break-all">{project.repoOwner}/{project.repoName}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{repository}</span>
                   <ExternalLink size={12} className="shrink-0" />
                 </a>
                 <p className="text-zinc-400">Production branch <code className="text-zinc-200 break-all">{project.branch}</code></p>
@@ -195,32 +199,30 @@ export const ProjectDetails: React.FC = () => {
                 <p className="text-zinc-500">Connect Render in Integrations to view previous releases for recovery.</p>
               </div>
             ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-white/[0.02] p-4 rounded-lg border border-white/[0.06] text-xs">
-              <div className="space-y-2">
-                <div className="flex justify-between">
-                  <span className="text-zinc-500">Source Repository</span>
-                  <span className="font-mono text-zinc-300 flex items-center gap-1"><SiGithub size={12} className="text-zinc-600" />{project.repoOwner}/{project.repoName}</span>
+              <dl className="project-overview-fields">
+                <div>
+                  <dt>Source Repository</dt>
+                  <dd className="font-mono"><SiGithub size={14} /><span>{repository || 'Unavailable'}</span></dd>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-zinc-500">Production Branch</span>
-                  <span className="font-mono text-zinc-400 bg-black/20 border border-white/5 px-1.5 py-0.5 rounded">{project.branch}</span>
+                <div>
+                  <dt>Production Branch</dt>
+                  <dd className="font-mono">{project.branch}</dd>
                 </div>
-              </div>
-              <div className="space-y-2">
-                <div className="flex justify-between">
-                  <span className="text-zinc-500">Deployment URL</span>
-                  {project.status === 'ready' || project.status === 'rolled_back' ? (
-                    <a href={projectDeploys[0]?.url} target="_blank" rel="noreferrer" className="text-zinc-300 hover:underline flex items-center gap-1">
-                      Visit App <ExternalLink size={10} />
-                    </a>
-                  ) : <span className="text-zinc-600 italic">Unavailable</span>}
+                <div>
+                  <dt>Deployment URL</dt>
+                  <dd>
+                    {(project.status === 'ready' || project.status === 'rolled_back') && projectDeploys[0]?.url ? (
+                      <a href={projectDeploys[0].url} target="_blank" rel="noreferrer" className="hover:underline flex items-center gap-1">
+                        Visit App <ExternalLink size={12} />
+                      </a>
+                    ) : <span className="text-zinc-500">Unavailable</span>}
+                  </dd>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-zinc-500">Webhook</span>
-                  <span className="font-mono text-zinc-400 text-[10px]">Active</span>
+                <div>
+                  <dt>Webhook</dt>
+                  <dd>Active</dd>
                 </div>
-              </div>
-            </div>
+              </dl>
             )}
             <div className="flex flex-wrap gap-3 border-t border-white/[0.06] pt-4">
               {renderProject ? (

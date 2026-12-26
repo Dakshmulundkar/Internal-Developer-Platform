@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePlatform } from '../context/PlatformContext';
 import { timeAgo } from '../hooks/useDragReorder';
 import { api } from '../services/api';
-import { gateStages, normalizeStages, resolveStageStatus } from '../lib/pipelineStages';
+import { pipelineProgress, stageNames } from '../lib/pipelineStages';
 import {
   Activity, AlertTriangle, ArrowRight, Ban, CheckCircle2, ChevronDown,
   ChevronUp, Clock3, ExternalLink, FlaskConical, GitBranch, Hammer, Loader2,
@@ -85,20 +85,9 @@ const STATUS_ICONS: Record<DeploymentStatus, LucideIcon> = {
   rolled_back: RotateCcw,
 };
 
-const DEFAULT_STAGES: DeployStage[] = [
-  { name: 'Build', status: 'pending', durationMs: 0 },
-  { name: 'Test', status: 'pending', durationMs: 0 },
-  { name: 'Security', status: 'pending', durationMs: 0 },
-  { name: 'Deploy', status: 'pending', durationMs: 0 },
-];
-
-/* Fixed 4-stage pipeline order for the row circles */
-const STAGE_ORDER = [
-  { key: 'Build', label: 'BUILD', Icon: Hammer },
-  { key: 'Security', label: 'SECURITY', Icon: Shield },
-  { key: 'Test', label: 'TEST', Icon: FlaskConical },
-  { key: 'Deploy', label: 'DEPLOY', Icon: Rocket },
-];
+const STAGE_ICONS: Record<typeof stageNames[number], LucideIcon> = {
+  Build: Hammer, Security: Shield, Test: FlaskConical, Deploy: Rocket,
+};
 
 /* ─────────────────────────────────────────────────────────────────────────────
    Static helpers
@@ -327,10 +316,7 @@ function RollbackModal({ deployment, onClose }: {
 
 function BuildDrillDown({ deployment }: { deployment: Deployment }) {
   const { incidents, securityIncidents, navigateTo } = usePlatform();
-  const stages = (() => {
-    const parsed = normalizeStages(deployment.stages);
-    return parsed.length > 0 ? parsed : DEFAULT_STAGES;
-  })();
+  const stages = pipelineProgress(deployment);
   const logs = deployment.logs && deployment.logs.length > 0 ? deployment.logs : ['No console output captured for this build.'];
 
   const linked = useMemo(
@@ -428,36 +414,18 @@ function BuildDrillDown({ deployment }: { deployment: Deployment }) {
    Stage circles — BUILD → SECURITY → TEST → DEPLOY with failure normalization
 ───────────────────────────────────────────────────────────────────────────── */
 
-function StageCircles({ stages, deployPending }: { stages?: unknown; deployPending?: boolean }) {
-  const normalized = gateStages(
-    normalizeStages(stages).map(s => ({ name: s.name.toLowerCase(), status: s.status })),
-  );
-  const stageMap = new Map(normalized.map(s => [s.name, s.status]));
-
+function StageCircles({ deployment }: { deployment: Deployment }) {
+  const stages = pipelineProgress(deployment);
   return (
-    <div className="flex items-center gap-1">
-      {STAGE_ORDER.map((s, i) => {
-        const st = resolveStageStatus(s.key, stageMap, deployPending === true);
-        const color =
-          st === 'success' ? 'border-emerald-400 bg-emerald-500/20 text-emerald-400' :
-          st === 'failed' ? 'border-red-400 bg-red-500/20 text-red-400' :
-          st === 'running' ? 'border-blue-400 bg-blue-500/20 text-blue-400 animate-pulse' :
-          'border-zinc-600 bg-zinc-800 text-zinc-600';
-        const lineGreen = i === 0 || (normalized[i - 1]?.status === 'success');
+    <div className="pipeline-progress" role="group" aria-label="Pipeline progress">
+      {stages.map(({ name, status }, index) => {
+        const Icon = STAGE_ICONS[stageNames[index]];
         return (
-          <React.Fragment key={s.key}>
-            <div className="flex flex-col items-center gap-1.5">
-              <div className={`w-9 h-9 rounded-full border-2 flex items-center justify-center ${color}`}>
-                <s.Icon size={14} />
-              </div>
-              <span className="text-[8px] font-bold font-mono uppercase tracking-wider text-zinc-500">{s.label}</span>
-            </div>
-            {i < STAGE_ORDER.length - 1 && (
-              <div className={`w-6 h-[2px] mt-[-14px] ${
-                lineGreen ? 'bg-emerald-500/40' : 'bg-zinc-700/50'
-              }`}></div>
-            )}
-          </React.Fragment>
+          <div className="pipeline-step" key={name} data-state={status}
+            role="img" title={`${name} · ${status}`} aria-label={`${name} ${status}`}>
+            <span><Icon size={15} /></span>
+            {name}
+          </div>
         );
       })}
     </div>
@@ -468,11 +436,10 @@ function StageCircles({ stages, deployPending }: { stages?: unknown; deployPendi
    Build run row
 ───────────────────────────────────────────────────────────────────────────── */
 
-function BuildRow({ deployment, projectBusy, providerConnected, incidentsCount, alertsCount, rollbackQueued,
+function BuildRow({ deployment, projectBusy, incidentsCount, alertsCount, rollbackQueued,
   expanded, onToggle, onRollback, onRestart }: {
   deployment: Deployment;
   projectBusy: boolean;
-  providerConnected: boolean;
   incidentsCount: number;
   alertsCount: number;
   rollbackQueued: boolean | undefined;
@@ -544,7 +511,7 @@ function BuildRow({ deployment, projectBusy, providerConnected, incidentsCount, 
 
         {/* Stage circles — centered between identity and actions */}
         <div className="flex-1 flex justify-center">
-          <StageCircles stages={deployment.stages} deployPending={!providerConnected} />
+          <StageCircles deployment={deployment} />
         </div>
 
         {/* Actions */}
@@ -598,7 +565,7 @@ function BuildRow({ deployment, projectBusy, providerConnected, incidentsCount, 
 export const PipelineCenter: React.FC = () => {
   const {
     projects, deployments, rollbackOperations, refreshData, incidents, securityIncidents,
-    monitoringAlerts, pluginInstallations,
+    monitoringAlerts,
   } = usePlatform();
 
   const [filters, setFilters] = useState<{ q: string; status: string; platform: string }>({ q: '', status: 'all', platform: 'all' });
@@ -646,8 +613,6 @@ export const PipelineCenter: React.FC = () => {
     }
     return { incidents: byDeployment([...incidents, ...securityIncidents]), alerts: byDeployment(monitoringAlerts) };
   }, [incidents, securityIncidents, monitoringAlerts]);
-  const providerConnected = pluginInstallations.some(p => p.status === 'connected' &&
-    ['vercel', 'netlify', 'plugin-vercel', 'plugin-netlify'].includes((p.pluginId || '').toLowerCase()));
 
   const total = deployments.length;
   const successCount = deployments.filter(d => d.status === 'ready').length;
@@ -948,7 +913,7 @@ export const PipelineCenter: React.FC = () => {
                     <div className="absolute inset-0 bg-blue-400/30 animate-pulse rounded-full" />
                   </div>
                   <div className="flex flex-wrap gap-1 mt-2">
-                    {normalizeStages(d.stages).map((s, i) => (
+                    {pipelineProgress(d).map((s, i) => (
                       <span key={i} className={`text-[8px] font-mono uppercase px-1.5 py-0.5 rounded border ${STAGE_TEXT_CLASS[s.status]} border-white/[0.06]`}>
                         {s.status === 'running' ? '…' : s.status}
                       </span>
@@ -1015,7 +980,6 @@ export const PipelineCenter: React.FC = () => {
                 rollbackQueued={queued.get(d.id)}
                 incidentsCount={counts.incidents.get(d.id) ?? 0}
                 alertsCount={counts.alerts.get(d.id) ?? 0}
-                providerConnected={d.provider === 'render' || providerConnected}
                 expanded={expandedId === d.id}
                 onToggle={() => setExpandedId(expandedId === d.id ? null : d.id)}
                 onRollback={() => setRollbackDep(d)}

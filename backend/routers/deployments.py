@@ -22,8 +22,7 @@ router = APIRouter()
 # Pause between dry-run stage transitions (patched to 0 in tests).
 STEP_DELAY_S = 4
 
-# Do not fetch the potentially large logs/stages JSON that this response
-# model already excludes on both list and detail responses.
+# Include stage summaries for pipeline progress while keeping console logs out.
 _LIST_FIELDS = ",".join(DeploymentResponse.model_fields)
 
 
