@@ -2,7 +2,7 @@ import { AccountAvatar } from '../components/AccountAvatar';
 import { SiGithub, SiOpenai } from 'react-icons/si';
 import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
-import { isApiAvailable } from '../services/api';
+import { api, isApiAvailable } from '../services/api';
 import {
   Shield, Bell, User, CheckCircle, Puzzle,
   AlertCircle, ExternalLink, X, Users, Mail, Search, ArrowLeft,
@@ -44,12 +44,14 @@ export const Settings: React.FC = () => {
   // Security
   const [secConfig, setSecConfig] = useState<{ configured: boolean; webhook_path: string; usage: string } | null>(null);
   const [chatgptAvailable, setChatgptAvailable] = useState(false);
+  const [prefsReady, setPrefsReady] = useState(() => !isApiAvailable());
+  const [panelError, setPanelError] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     if (!import.meta.env.DEV || !isApiAvailable()) return;
     (async () => {
       try {
-        const { api } = await import('../services/api');
         await api.chatgpt.status();
         setChatgptAvailable(true);
       } catch {
@@ -59,27 +61,34 @@ export const Settings: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    setPanelError(false);
     if (isApiAvailable()) {
       (async () => {
         try {
-          const { api } = await import('../services/api');
-          void api.settings.getSecurity()
-            .then(sec => { if (sec) setSecConfig(sec); })
-            .catch(err => console.warn('[Settings] Failed to load security config:', err));
+          if (activeCard === 'security-webhook' && !secConfig) {
+            const config = await api.settings.getSecurity();
+            if (!cancelled) setSecConfig(config);
+            return;
+          }
+          if (activeCard !== 'notifications' || prefsReady) return;
           const prefs = await api.settings.getNotifications();
-          if (prefs) {
+          if (!cancelled && prefs) {
             setNotifyIncidents(Boolean(prefs.incident_created ?? true));
             setNotifyRollbacks(Boolean(prefs.rollback_completed ?? true));
             setNotifyBuilds(Boolean(prefs.deployment_failed ?? true));
             setNotifyAlerts(Boolean(prefs.daily_digest ?? false));
             setNotifyPlugins(Boolean(prefs.mention_received ?? true));
+            setPrefsReady(true);
           }
         } catch (err) {
-          console.warn('[Settings] Failed to load notification prefs:', err);
+          if (!cancelled) setPanelError(true);
+          console.warn('[Settings] Failed to load panel:', err);
         }
       })();
     }
-  }, []);
+    return () => { cancelled = true; };
+  }, [activeCard, prefsReady, secConfig, retry]);
 
   const handleSaveProviders = () => {
     // Provider connections are not persisted by the backend; demo mode only.
@@ -91,9 +100,9 @@ export const Settings: React.FC = () => {
 
   const handleSaveNotifications = async () => {
     setSaveError(null);
+    if (!prefsReady) return;
     if (isApiAvailable()) {
       try {
-        const { api } = await import('../services/api');
         await api.settings.saveNotifications({
           email_notifications: true,
           incident_created: notifyIncidents,
@@ -208,6 +217,9 @@ export const Settings: React.FC = () => {
   });
 
   const renderDetail = () => {
+    if (panelError && (activeCard === 'notifications' || activeCard === 'security-webhook')) {
+      return <button className="portal-primary" onClick={() => setRetry(n => n + 1)}>Couldn’t load settings. Retry</button>;
+    }
     switch (activeCard) {
       case 'ai':
         return <ChatGPTLocalCard />;
@@ -262,6 +274,7 @@ export const Settings: React.FC = () => {
         );
 
       case 'notifications':
+        if (!prefsReady) return <p role="status" className="text-xs text-zinc-400">Loading notification preferences…</p>;
         return (
           <div className="space-y-5">
             {[

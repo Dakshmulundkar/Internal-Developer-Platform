@@ -7,7 +7,7 @@ from database import get_supabase
 logger = logging.getLogger(__name__)
 
 
-def read_workspace(name: str, actor: str, **params) -> dict | None:
+def read_workspace(name: str, actor: str, *, version: int = 1, **params) -> dict | None:
     """Use the shared PostgREST pool. The pinned SDK sends RPC args in GET bodies."""
     try:
         UUID(actor)
@@ -17,7 +17,7 @@ def read_workspace(name: str, actor: str, **params) -> dict | None:
         return None
     try:
         response = get_supabase().postgrest.session.get(
-            f"/rpc/aether_{name}_v1", params={"actor": actor, **params}
+            f"/rpc/aether_{name}_v{version}", params={"actor": actor, **params}
         )
         response.raise_for_status()
         data = response.json()

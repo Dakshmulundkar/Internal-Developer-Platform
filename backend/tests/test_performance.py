@@ -60,7 +60,8 @@ def test_dashboard_matches_scoped_read_routes(db):
             assert db.calls == 11  # one identity, two access queries and eight lists
             paths = [path for path in DASHBOARD if path != "/plugins"]
             keys = ["projects", "incidents", "notifications", "deployments", "alerts", "audit", "team", "security"]
-            assert result.json() == {key: (await api.get(path)).json() for key, path in zip(keys, paths)}
+            expected = {key: (await api.get(path)).json() for key, path in zip(keys, paths)}
+            assert result.json() == {**expected, "incident_history": {}, "deployment_feeds": {}}
             assert not db.written
             assert (await api.get("/api/dashboard", headers={"Authorization": ""})).status_code in (401, 403)
     asyncio.run(run())

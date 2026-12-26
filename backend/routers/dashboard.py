@@ -20,6 +20,17 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+class IncidentHistory(BaseModel):
+    comments: list[dict]
+    timeline: list[dict]
+    feedback: list[dict]
+
+
+class DeploymentFeed(BaseModel):
+    comments: list[dict]
+    activity: list[dict]
+
+
 class Dashboard(BaseModel):
     # Keep the same field filtering as the standalone response models.
     projects: list[ProjectResponse] | None
@@ -30,13 +41,17 @@ class Dashboard(BaseModel):
     audit: list[dict] | None
     team: list[dict] | None
     security: dict | None
+    incident_history: dict[str, IncidentHistory] = {}
+    deployment_feeds: dict[str, DeploymentFeed] = {}
 
 
 @router.get("/dashboard", response_model=Dashboard)
 async def dashboard(response: Response, current_user=Depends(get_current_user)):
     response.headers["Cache-Control"] = "private, no-store"
     started = time.monotonic()
-    batch = await run_in_threadpool(read_workspace, "dashboard", str(current_user.id))
+    batch = await run_in_threadpool(read_workspace, "dashboard", str(current_user.id), version=2)
+    if not batch:
+        batch = await run_in_threadpool(read_workspace, "dashboard", str(current_user.id))
     if batch:
         try:
             notifications.flatten_notifications(batch["notifications"])

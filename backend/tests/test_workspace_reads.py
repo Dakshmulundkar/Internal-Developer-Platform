@@ -45,6 +45,15 @@ def test_invalid_ids_never_reach_rpc(session):
     session.get.assert_not_called()
 
 
+def test_dashboard_uses_versioned_get_without_exposing_version_as_argument(session):
+    actor = str(uuid4())
+    session.get.return_value = httpx.Response(
+        200, json={"incident_history": {}}, request=httpx.Request("GET", "https://example.invalid")
+    )
+    assert workspace_reads.read_workspace("dashboard", actor, version=2) == {"incident_history": {}}
+    session.get.assert_called_once_with("/rpc/aether_dashboard_v2", params={"actor": actor})
+
+
 def test_chat_filters_invalid_turns_and_keeps_recent_order():
     turns = [{"role": role, "content": role} for role in ("user", "assistant", "system", "user")]
     assert format_turns(turns, 2) == [turns[1], turns[3]]

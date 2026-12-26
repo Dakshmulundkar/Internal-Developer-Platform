@@ -26,6 +26,52 @@ afterEach(() => {
 });
 
 describe('dashboard reads', () => {
+  const recent = {
+    ...snapshot,
+    incidents: [{ id: 'i', comments: [] }],
+    incident_history: { i: { comments: [{ id: 'c' }], timeline: [], feedback: [] } },
+    deployment_feeds: { d: { activity: [{ id: 'a' }], comments: [] } },
+  };
+
+  it('reuses only complete matching reads for a short time', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValueOnce(Response.json(recent));
+    await api.dashboard.load();
+    expect((await api.incidents.get('i')).comments).toEqual([{ id: 'c' }]);
+    expect(await api.comments.list('deployment', 'd')).toEqual([]);
+    expect(await api.activities.list('deployment', 'd', 15)).toEqual([{ id: 'a' }]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await api.activities.list('deployment', 'd', 30);
+    await api.incidents.get('elsewhere');
+    vi.advanceTimersByTime(5001);
+    await api.incidents.get('i');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('discards stale detail results after a write or a session change', async () => {
+    let finish!: (value: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pending = api.dashboard.load();
+    invalidateReads();
+    finish(Response.json(recent));
+    await pending;
+    await api.incidents.get('i');
+    fetchMock.mockResolvedValueOnce(Response.json(recent));
+    await api.dashboard.load();
+    session = 'second';
+    await api.incidents.get('i');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps the original request for incomplete histories', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({
+      ...recent, incident_history: { i: { comments: [], timeline: [] } },
+    }));
+    await api.dashboard.load();
+    await api.incidents.get('i');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('shares a single call across overlapping dashboard and individual reads', async () => {
     const [first, second, deployments] = await Promise.all([
       api.dashboard.load(), api.dashboard.load(), api.deployments.list(),

@@ -152,6 +152,11 @@ export const Incidents: React.FC = () => {
   const [aiSteps, setAiSteps] = useState<{ title: string; description: string }[] | null>(null);
   const [aiStepsGeneric, setAiStepsGeneric] = useState(false);
 
+  // Read the scoped history before the optional AI request invalidates caches.
+  useEffect(() => {
+    if (selectedId) loadIncidentDetail(selectedId);
+  }, [selectedId]);
+
   // AI remediation for the selected incident (replaces seed-text steps when
   // the backend returns generated ones; static list stays as the fallback).
   useEffect(() => {
@@ -169,12 +174,6 @@ export const Incidents: React.FC = () => {
       })
       .catch(() => { /* static fallback stays */ });
     return () => { cancelled = true; };
-  }, [selectedId]);
-
-  // Comments / timeline / feedback live server-side only — hydrate on select so
-  // the Feedback and Activity tabs show what teammates actually wrote.
-  useEffect(() => {
-    if (selectedId) loadIncidentDetail(selectedId);
   }, [selectedId]);
 
   // Task 11d — Click-outside effect

@@ -468,36 +468,25 @@ function StageCircles({ stages, deployPending }: { stages?: unknown; deployPendi
    Build run row
 ───────────────────────────────────────────────────────────────────────────── */
 
-function BuildRow({ deployment, activeRollbacks, expanded, onToggle, onRollback, onRestart }: {
+function BuildRow({ deployment, projectBusy, providerConnected, incidentsCount, alertsCount, rollbackQueued,
+  expanded, onToggle, onRollback, onRestart }: {
   deployment: Deployment;
-  activeRollbacks: string[];
+  projectBusy: boolean;
+  providerConnected: boolean;
+  incidentsCount: number;
+  alertsCount: number;
+  rollbackQueued: boolean | undefined;
   expanded: boolean;
   onToggle: () => void;
   onRollback: () => void;
   onRestart: () => void;
 }) {
-  const { rollbackOperations, incidents, securityIncidents, monitoringAlerts, pluginInstallations } = usePlatform();
-
-  const rollbackRef = useMemo(
-    () => rollbackOperations.find(r => r.failedDeploymentId === deployment.id || r.targetDeploymentId === deployment.id),
-    [rollbackOperations, deployment.id],
-  );
-  const incidentsCount = incidents.filter(i => i.deploymentId === deployment.id).length
-    + securityIncidents.filter(i => i.deploymentId === deployment.id).length;
-  const alertsCount = monitoringAlerts.filter(a => a.deploymentId === deployment.id).length;
   const canRollback = deployment.status === 'failed';
   const canRestart = deployment.status === 'failed' || deployment.status === 'canceled' || deployment.status === 'rolled_back';
-  const projectBusy = activeRollbacks.includes(deployment.projectId);
-  // No connected deployment provider → nothing was ever pushed, so the
-  // Deploy circle stays grey (pending) instead of showing a false failure.
-  const providerConnected = (pluginInstallations || []).some(p =>
-    p.status === 'connected' &&
-    ['vercel', 'netlify', 'plugin-vercel', 'plugin-netlify'].includes((p.pluginId || '').toLowerCase())
-  );
 
   return (
     <div className={`portal-panel overflow-hidden transition-all ${
-      expanded ? 'border-white/15' : 'border-white/[0.06] hover:border-white/15'
+      expanded ? 'border-white/15' : 'pipeline-collapsed border-white/[0.06] hover:border-white/15'
     }`}>
       <div onClick={onToggle} className="pipeline-row p-4 flex items-center gap-4 cursor-pointer">
         {/* Status glyph */}
@@ -516,7 +505,7 @@ function BuildRow({ deployment, activeRollbacks, expanded, onToggle, onRollback,
               <GitBranch size={10} /> {deployment.branch}
             </span>
             <StatusChip status={deployment.status} />
-            {canRollback && rollbackRef && (
+            {canRollback && rollbackQueued !== undefined && (
               <span className="text-[9px] font-bold uppercase font-mono px-2 py-0.5 rounded-full border border-purple-500/25 bg-purple-500/10 text-purple-400">
                 Restored target
               </span>
@@ -549,7 +538,7 @@ function BuildRow({ deployment, activeRollbacks, expanded, onToggle, onRollback,
                 {alertsCount} alert{alertsCount > 1 ? 's' : ''}
               </span>
             )}
-            {rollbackRef && rollbackRef.status === 'queued' && <span className="text-blue-400 animate-pulse font-mono">rollback running…</span>}
+            {rollbackQueued && <span className="text-blue-400 animate-pulse font-mono">rollback running…</span>}
           </div>
         </div>
 
@@ -608,7 +597,8 @@ function BuildRow({ deployment, activeRollbacks, expanded, onToggle, onRollback,
 
 export const PipelineCenter: React.FC = () => {
   const {
-    projects, deployments, rollbackOperations, refreshData,
+    projects, deployments, rollbackOperations, refreshData, incidents, securityIncidents,
+    monitoringAlerts, pluginInstallations,
   } = usePlatform();
 
   const [filters, setFilters] = useState<{ q: string; status: string; platform: string }>({ q: '', status: 'all', platform: 'all' });
@@ -635,10 +625,29 @@ export const PipelineCenter: React.FC = () => {
     [deployments],
   );
 
-  const activeRollbackProjects = useMemo(
-    () => rollbackOperations.filter(r => r.status === 'queued' || r.status === 'in_progress').map(r => r.projectId),
-    [rollbackOperations],
-  );
+  const { busyProjects, queued } = useMemo(() => {
+    const busyProjects = new Set<string>();
+    const queued = new Map<string, boolean>();
+    for (const op of rollbackOperations) {
+      if (op.status === 'queued' || op.status === 'in_progress') busyProjects.add(op.projectId);
+      for (const id of [op.failedDeploymentId, op.targetDeploymentId]) {
+        if (id && !queued.has(id)) queued.set(id, op.status === 'queued');
+      }
+    }
+    return { busyProjects, queued };
+  }, [rollbackOperations]);
+  const counts = useMemo(() => {
+    function byDeployment(items: { deploymentId?: string | null }[]) {
+      const result = new Map<string, number>();
+      for (const { deploymentId: id } of items) {
+        if (id) result.set(id, (result.get(id) ?? 0) + 1);
+      }
+      return result;
+    }
+    return { incidents: byDeployment([...incidents, ...securityIncidents]), alerts: byDeployment(monitoringAlerts) };
+  }, [incidents, securityIncidents, monitoringAlerts]);
+  const providerConnected = pluginInstallations.some(p => p.status === 'connected' &&
+    ['vercel', 'netlify', 'plugin-vercel', 'plugin-netlify'].includes((p.pluginId || '').toLowerCase()));
 
   const total = deployments.length;
   const successCount = deployments.filter(d => d.status === 'ready').length;
@@ -1001,7 +1010,11 @@ export const PipelineCenter: React.FC = () => {
               <BuildRow
                 key={d.id}
                 deployment={d}
-                activeRollbacks={activeRollbackProjects}
+                projectBusy={busyProjects.has(d.projectId)}
+                rollbackQueued={queued.get(d.id)}
+                incidentsCount={counts.incidents.get(d.id) ?? 0}
+                alertsCount={counts.alerts.get(d.id) ?? 0}
+                providerConnected={providerConnected}
                 expanded={expandedId === d.id}
                 onToggle={() => setExpandedId(expandedId === d.id ? null : d.id)}
                 onRollback={() => setRollbackDep(d)}

@@ -7,7 +7,7 @@
  */
 
 import { apiUrl } from './endpoints';
-import { invalidateReads, panelPaths, sharedRead } from './readCache';
+import { beginDashboardDetails, invalidateReads, panelPaths, sharedRead } from './readCache';
 export { API_BASE } from './endpoints';
 
 // isApiAvailable: true when VITE_USE_API=true (proxy mode) OR VITE_API_URL is set (direct mode)
@@ -790,6 +790,29 @@ type DashboardData = {
   [K in Panel]: (K extends 'security' ? Awaited<ReturnType<typeof security.list>> : unknown[]) | null
 };
 
+type DashboardResponse = DashboardData & {
+  incident_history?: Record<string, { comments: unknown[]; timeline: unknown[]; feedback: unknown[] }>;
+  deployment_feeds?: Record<string, { comments: unknown[]; activity: unknown[] }>;
+};
+
+async function fetchDashboard(): Promise<DashboardData> {
+  const commit = beginDashboardDetails();
+  const data = await send<DashboardResponse>('/api/dashboard');
+  const details = new Map<string, unknown>();
+  for (const row of (data.incidents ?? []) as { id: string }[]) {
+    const h = data.incident_history?.[row.id];
+    if (h && Array.isArray(h.comments) && Array.isArray(h.timeline) && Array.isArray(h.feedback)) {
+      details.set(`/incidents/${row.id}`, { ...row, ...h });
+    }
+  }
+  for (const [id, feed] of Object.entries(data.deployment_feeds ?? {})) {
+    if (Array.isArray(feed.comments)) details.set(`/comments/deployment/${id}`, feed.comments);
+    if (Array.isArray(feed.activity)) details.set(`/activities/deployment/${id}?limit=15&offset=0`, feed.activity);
+  }
+  commit(details);
+  return data;
+}
+
 // Register each panel in the shared request map synchronously, so individual
 // list consumers can join a dashboard already in flight (and vice versa).
 async function loadDashboard(fresh = false): Promise<DashboardData> {
@@ -797,7 +820,7 @@ async function loadDashboard(fresh = false): Promise<DashboardData> {
   const entries = await Promise.all((Object.keys(panelPaths) as Panel[]).map(async key => {
     const path = panelPaths[key];
     const value = await sharedRead(path, async () => {
-      batch ??= send<DashboardData>('/api/dashboard').catch(error => {
+      batch ??= fetchDashboard().catch(error => {
         if ([401, 403, 429].includes(error.status)) throw error;
         // Older servers and deployments in transition still have the list routes.
         return undefined;

@@ -69,13 +69,17 @@ export const Integrations: React.FC = () => {
     setConfirmRemoveId(null);
   };
 
-  const installedIds = new Set(pluginInstallations.map(p => p.pluginId));
+  const installations = new Map<string, (typeof pluginInstallations)[number]>();
+  for (const plugin of pluginInstallations) {
+    if (!installations.has(plugin.pluginId)) installations.set(plugin.pluginId, plugin);
+  }
+  const query = search.toLowerCase();
 
   const filteredDefs = pluginDefinitions.filter(def => {
-    const matchSearch = def.name.toLowerCase().includes(search.toLowerCase()) ||
-      def.description.toLowerCase().includes(search.toLowerCase());
+    const matchSearch = def.name.toLowerCase().includes(query) ||
+      def.description.toLowerCase().includes(query);
     const matchCat = categoryFilter === 'all' || def.category === categoryFilter;
-    const matchTab = tab === 'all' || installedIds.has(def.id);
+    const matchTab = tab === 'all' || installations.has(def.id);
     return matchSearch && matchCat && matchTab;
   });
 
@@ -158,7 +162,7 @@ export const Integrations: React.FC = () => {
       ) : (
         <div className="portal-catalog">
           {filteredDefs.map(def => {
-            const installation = pluginInstallations.find(p => p.pluginId === def.id);
+            const installation = installations.get(def.id);
             const isInstalled = !!installation;
             const isInstalling = installingId === def.id;
 
