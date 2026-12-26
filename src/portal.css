@@ -378,3 +378,14 @@
   .workspace-content[data-page=automation] .h-48 { height: 150px; }
   .workspace-content[data-page=automation] .pipeline-row { padding-block: 10px; }
 }
+
+.plugin-settings { overflow-wrap: anywhere; }
+.plugin-settings :is(fieldset, input, textarea, label > div) { min-width: 0; max-width: 100%; }
+.plugin-settings button:disabled { opacity: .65; cursor: wait; }
+@media (max-width: 600px) {
+  .plugin-settings .portal-panel { padding: 14px; }
+  .plugin-settings .portal-panel > .flex { flex-wrap: wrap; }
+  .plugin-settings :is(input:not([type=checkbox]), textarea) { font-size: 16px; }
+  .plugin-settings button { min-height: 40px; }
+  .plugin-settings .portal-primary { width: 100%; justify-content: center; }
+}

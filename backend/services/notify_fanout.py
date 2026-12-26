@@ -11,6 +11,7 @@ import logging
 from database import supabase
 from services.plugins.base import PluginCtx
 from services.plugins.crypto import decrypt_key
+from services.plugins.fields import reveal
 from services.plugins.registry import get_adapter, normalize_plugin_id
 
 logger = logging.getLogger(__name__)
@@ -55,13 +56,13 @@ async def fanout_incident(incident: dict) -> dict[str, bool]:
                 token=decrypt_key(inst.get("api_key_encrypted")),
                 base_url=inst.get("base_url") or "",
                 project_selector=inst.get("project_selector") or "",
-                config=inst.get("config_data") or {},
+                config=reveal(inst.get("config_data")),
                 installation_id=inst.get("id"),
             )
             outcome = await adapter.send(ctx, title, body)
             results[pid] = outcome.success
             if not outcome.success:
-                logger.warning("Fan-out to %s failed: %s", pid, outcome.message)
+                logger.warning("Delivery failed for %s", pid)
         except Exception as exc:
             logger.warning("Fan-out to %s crashed: %s", pid, exc)
             results[pid] = False

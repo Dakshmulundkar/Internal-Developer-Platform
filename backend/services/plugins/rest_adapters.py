@@ -351,6 +351,15 @@ class RenderAdapter(RestAdapter):
         try:
             resp = await self._get("https://api.render.com/v1/services", headers=_bearer(ctx.token))
             if resp.status_code == 200:
+                if ctx.project_selector:
+                    import re
+                    ids = {v.strip() for v in ctx.project_selector.split(",")}
+                    if len(ids) > 10 or any(not re.fullmatch(r"srv-[a-zA-Z0-9]+", item) for item in ids):
+                        return TestResult(False, "Enter up to ten Render service IDs separated by commas.")
+                    for service_id in ids:
+                        check = await self._get(f"https://api.render.com/v1/services/{service_id}", headers=_bearer(ctx.token))
+                        if check.status_code != 200:
+                            return TestResult(False, f"Cannot access service {service_id} with this key.")
                 return TestResult(True, "Render API key validated.")
             if resp.status_code in (401, 403):
                 return TestResult(False, "Render rejected the API key (HTTP 401/403).")
@@ -370,12 +379,16 @@ class RenderAdapter(RestAdapter):
         except Exception as exc:
             logger.warning("Render fetch failed: %s", exc)
             return []
-        status_map = {"live": "ready", "build_failed": "failed", "canceled": "failed",
-                      "created": "queued", "queued": "queued", "building": "building", "updating": "building"}
+        from services.render_releases import release, matches
+        scoped = ctx.config.get("_render_projects")
         rows = []
         for entry in services if isinstance(services, list) else []:
             svc = entry.get("service", entry)
             sid = svc.get("id", "")
+            if scoped is not None:
+                projects = [p for p in scoped if matches(svc, p, ctx.project_selector)]
+                if not projects:
+                    continue
             try:
                 dep = await self._get(
                     f"https://api.render.com/v1/services/{sid}/deploys",
@@ -389,17 +402,13 @@ class RenderAdapter(RestAdapter):
                 continue
             for item in (deploys or [])[:3]:
                 d = item.get("deploy", item)
-                commit = d.get("commit", {}) or {}
-                rows.append({
-                    "kind": "deploy",
-                    "provider": "render",
-                    "version": str(d.get("id", ""))[:8],
-                    "status": status_map.get(str(d.get("status", "")).lower(), "building"),
-                    "branch": commit.get("branch", ""),
-                    "commit_hash": str(commit.get("id", "") or "")[:7],
-                    "commit_message": commit.get("message", ""),
-                    "created_at": d.get("createdAt"),
-                })
+                if not d.get("id") or d.get("status") == "deactivated":
+                    continue
+                record = {"kind": "deploy", **release(svc, d)}
+                if scoped is None:
+                    rows.append(record)
+                else:
+                    rows.extend({**record, "project_id": p["id"]} for p in projects)
         return rows
 
 
@@ -498,7 +507,7 @@ class BitbucketAdapter(RestAdapter):
         elif secret:
             headers["Authorization"] = f"Bearer {secret}"
         else:
-            return TestResult(False, "Bitbucket needs a username + app password (or a token).")
+            return TestResult(False, "Use an Atlassian email with an API token, or supply a bearer token.")
         try:
             resp = await self._get("https://api.bitbucket.org/2.0/user", headers=headers)
             if resp.status_code == 200:
@@ -623,7 +632,7 @@ class DiscordAdapter(RestAdapter):
 
     async def test(self, ctx: PluginCtx) -> TestResult:
         url = self._webhook(ctx)
-        if not url or "discord.com/api/webhooks" not in url:
+        if not url.startswith("https://discord.com/api/webhooks/"):
             return TestResult(False, "Discord needs a channel webhook URL (Server Settings → Integrations → Webhooks).")
         try:
             resp = await self._get(url)
@@ -639,7 +648,7 @@ class DiscordAdapter(RestAdapter):
 
     async def send(self, ctx: PluginCtx, title: str, body: str) -> TestResult:
         url = self._webhook(ctx)
-        if not url or "discord.com/api/webhooks" not in url:
+        if not url.startswith("https://discord.com/api/webhooks/"):
             return TestResult(False, "No Discord webhook URL configured.")
         try:
             resp = await self._post(url, json={

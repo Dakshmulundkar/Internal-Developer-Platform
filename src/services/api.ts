@@ -135,7 +135,12 @@ async function send<T>(path: string, options: RequestInit = {}, retried = false)
 
   if (!response.ok) {
     const errorText = await response.text().catch(() => response.statusText);
-    const err = new Error(errorText || `HTTP ${response.status}`);
+    let message = errorText;
+    try {
+      const detail = JSON.parse(errorText).detail;
+      if (typeof detail === 'string') message = detail;
+    } catch { /* plain text error */ }
+    const err = new Error(message || `HTTP ${response.status}`);
     (err as Error & { status: number }).status = response.status;
     throw err;
   }
@@ -296,7 +301,11 @@ const deployments = {
     }),
 };
 
+export type RenderTarget = { id: string; service: string; version: string; commitHash: string; commitMessage: string; createdAt: string };
+
 const rollback = {
+  targets: (projectId: string) =>
+    apiFetch<RenderTarget[]>(`/rollback/render/${encodeURIComponent(projectId)}/targets`),
   start: (projectId: string, targetDeploymentId: string) =>
     apiFetch<{ rollback_id: string; status: string }>('/rollback', {
       method: 'POST',

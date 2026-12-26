@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { isApiAvailable, api } from '../services/api';
+import { isApiAvailable, api, type RenderTarget } from '../services/api';
 import { usePlatform } from '../context/PlatformContext';
 import { 
   RefreshCw, AlertTriangle, ShieldCheck,
@@ -14,7 +14,7 @@ export const RollbackRecovery: React.FC = () => {
     deployments, 
     rollbackOperations, 
     startRollback, 
-    activeProjectId,
+    activeProjectId, navigateTo, refreshData,
     teamMembers,
     user,
   } = usePlatform();
@@ -31,8 +31,33 @@ export const RollbackRecovery: React.FC = () => {
     (tm) => tm.projectId === (selectedProjId || projects[0]?.id) && tm.userId === user?.id
   )?.role ?? 'admin';
   
+  const isRender = projects.find(p => p.id === selectedProjId)?.provider === 'render';
+  const [targets, setTargets] = useState<RenderTarget[]>([]);
+  const [loadingTargets, setLoadingTargets] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const [revision, reload] = useState(0);
+  const busy = requesting || apiRollbackStatus === 'in_progress';
+
+  useEffect(() => {
+    if (!selectedProjId && projects[0]) setSelectedProjId(projects[0].id);
+  }, [selectedProjId, projects]);
+  useEffect(() => {
+    let current = true;
+    setTargets([]);
+    setTargetDeployId('');
+    setRollbackError(null);
+    if (isRender && isApiAvailable()) {
+      setLoadingTargets(true);
+      api.rollback.targets(selectedProjId)
+        .then(rows => { if (current) setTargets(rows); })
+        .catch(err => { if (current) setRollbackError(err.message); })
+        .finally(() => { if (current) setLoadingTargets(false); });
+    } else setLoadingTargets(false);
+    return () => { current = false; };
+  }, [selectedProjId, isRender, revision]);
+
   // Filter successful candidate deployments for this project (status ready)
-  const candidateDeploys = deployments.filter(
+  const candidateDeploys = isRender ? targets : deployments.filter(
     d => d.projectId === selectedProjId && d.status === 'ready'
   );
 
@@ -41,11 +66,16 @@ export const RollbackRecovery: React.FC = () => {
   const activeRollback = rollbackOperations.find(r => r.projectId === selectedProjId && (r.status === 'queued' || r.status === 'in_progress'));
 
   const handleInitiateRollback = async () => {
-    if (!selectedProjId || !targetDeployId) return;
+    if (busy || !selectedProjId || !targetDeployId) return;
+    const release = candidateDeploys.find(d => d.id === targetDeployId);
+    if (!release) return;
+    const label = 'service' in release ? release.service : projects.find(p => p.id === selectedProjId)?.name;
+    if (!window.confirm(`Roll back ${label} to ${release.version}? This changes production traffic.`)) return;
     setRollbackError(null);
 
     if (isApiAvailable()) {
       try {
+        setRequesting(true);
         const result = await api.rollback.start(selectedProjId, targetDeployId) as { rollback_id: string; status: string };
         setApiRollbackId(result.rollback_id);
         setApiRollbackStatus('in_progress');
@@ -64,6 +94,8 @@ export const RollbackRecovery: React.FC = () => {
             setApiAuditLogs(logs);
             setApiRollbackStatus(op.status);
             if (op.status === 'success' || op.status === 'failed') {
+              void refreshData();
+              reload(n => n + 1);
               if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
             }
           } catch { /* transient poll failure; next tick retries */ }
@@ -72,6 +104,8 @@ export const RollbackRecovery: React.FC = () => {
       } catch (err) {
         setRollbackError(err instanceof Error ? err.message : 'Rollback failed on the server. Please try again.');
         return;
+      } finally {
+        setRequesting(false);
       }
     }
 
@@ -105,7 +139,7 @@ export const RollbackRecovery: React.FC = () => {
             <div>
               <span className="font-semibold text-white block mb-0.5">This changes production traffic</span>
               <p className="leading-relaxed text-zinc-400">
-                A rollback immediately sends traffic to the selected version. Check its health and build logs before continuing.
+                Review the service and release before switching production traffic.
               </p>
             </div>
           </div>
@@ -117,10 +151,11 @@ export const RollbackRecovery: React.FC = () => {
               <select
                 value={selectedProjId}
                 onChange={(e) => {
+                  setApiRollbackId(null);
                   setSelectedProjId(e.target.value);
                   setTargetDeployId('');
                 }}
-                disabled={!!activeRollback}
+                disabled={!!activeRollback || busy}
                 className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 focus:outline-none focus:border-white/20 rounded-md p-2.5 text-xs font-mono"
               >
                 {projects.map(p => (
@@ -130,9 +165,16 @@ export const RollbackRecovery: React.FC = () => {
             </div>
 
             {/* Target Stable Deployments select */}
-            {candidateDeploys.length === 0 ? (
+            {isRender && (
+              <div className="space-y-2 text-xs text-zinc-400">
+                <p>Choose a previous release for one Render service. Render checks build retention when you confirm. Database changes are separate.</p>
+                <button disabled={busy || loadingTargets} onClick={() => reload(n => n + 1)} className="portal-secondary px-2 py-1">Refresh releases</button>
+                <button onClick={() => navigateTo('integrations')} className="ml-2 underline">Integrations</button>
+              </div>
+            )}
+            {loadingTargets ? <p role="status">Loading Render releases…</p> : candidateDeploys.length === 0 ? (
               <div className="p-4 bg-white/[0.02] border border-white/[0.06] text-zinc-500 rounded text-center text-xs">
-                This service has no successful deployments to restore.
+                {isRender ? 'No previous Render releases available for this selection.' : 'This service has no successful deployments to restore.'}
               </div>
             ) : (
               <div>
@@ -140,13 +182,13 @@ export const RollbackRecovery: React.FC = () => {
                 <select
                   value={targetDeployId}
                   onChange={(e) => setTargetDeployId(e.target.value)}
-                  disabled={!!activeRollback}
+                  disabled={!!activeRollback || busy}
                   className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 focus:outline-none focus:border-white/20 rounded-md p-2.5 text-xs font-mono"
                 >
                   <option value="">Choose a successful deployment</option>
                   {candidateDeploys.map(d => (
                     <option key={d.id} value={d.id}>
-                      {d.version} - Commit {d.commitHash} ({d.commitMessage.substr(0, 35)}...)
+                      {'service' in d ? d.service + ' · ' : ''}{d.version} · {new Date(d.createdAt).toLocaleString()} · {d.commitMessage.slice(0, 35)}
                     </option>
                   ))}
                 </select>
@@ -175,7 +217,7 @@ export const RollbackRecovery: React.FC = () => {
                 ) : (
                   <button
                     onClick={handleInitiateRollback}
-                    disabled={!!activeRollback}
+                    disabled={!!activeRollback || busy}
                     className="portal-primary disabled:opacity-50 font-medium py-2.5 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5 font-mono"
                   >
                     <RefreshCw size={14} />
@@ -211,7 +253,7 @@ export const RollbackRecovery: React.FC = () => {
 
               <div className="flex items-center gap-2 text-[10px] text-zinc-500 bg-white/[0.02] p-2.5 rounded border border-white/[0.06] leading-relaxed">
                 <Clock size={14} className="shrink-0 text-zinc-600" />
-                <span>DNS edge configuration routes are changing. Aether checks live status nodes.</span>
+                <span>Status is confirmed by the deployment provider.</span>
               </div>
             </div>
           ) : (

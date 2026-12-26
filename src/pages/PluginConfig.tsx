@@ -3,17 +3,19 @@ import { BsMicrosoft } from 'react-icons/bs';
 import { SiSlack } from 'react-icons/si';
 import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
+import { setup } from '../services/pluginSetup';
+import { apiUrl } from '../services/endpoints';
 import { pluginDefinitions } from '../data/seedData';
 import { isApiAvailable, api } from '../services/api';
 import {
   ArrowLeft, Save, RefreshCw, Trash2, AlertCircle, CheckCircle,
-  Eye, EyeOff, Link, Shield, Clock, Activity, Info, Send
+  Eye, EyeOff, Link, Shield, Clock, Info, Send
 } from 'lucide-react';
 
 export const PluginConfig: React.FC = () => {
   const { pluginInstallations, activePluginId, updatePluginConfig, uninstallPlugin, navigateTo, projects, teamMembers, user, activeProjectId } = usePlatform();
 
-  const installation = pluginInstallations.find(p => p.id === activePluginId) || pluginInstallations[0];
+  const installation = pluginInstallations.find(p => p.id === activePluginId);
   const definition = installation ? pluginDefinitions.find(d => d.id === installation.pluginId) : null;
 
   // Role-based enforcement — find the current user's role in the active project
@@ -34,6 +36,8 @@ export const PluginConfig: React.FC = () => {
   const [showKey, setShowKey] = useState(false);
   const [selectedProjects, setSelectedProjects] = useState<string[]>(installation?.enabledForProjects || []);
   const [testState, setTestState] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
+  const [testMessage, setTestMessage] = useState('');
+  const [saving, setSaving] = useState(false);
   const [oauthBusy, setOauthBusy] = useState(false);
   const [notifyState, setNotifyState] = useState<'idle' | 'sending' | 'success' | 'error'>('idle');
   const [notifyMsg, setNotifyMsg] = useState('');
@@ -43,6 +47,8 @@ export const PluginConfig: React.FC = () => {
 
   useEffect(() => {
     if (installation) {
+      setApiKey('');
+      setShowKey(false);
       setBaseUrl(installation.baseUrl || '');
       setProjectSelector(installation.projectSelector || '');
       setSelectedProjects(installation.enabledForProjects || []);
@@ -55,55 +61,80 @@ export const PluginConfig: React.FC = () => {
     }
   }, [installation?.id]);
 
+  useEffect(() => {
+    setTestState('idle');
+    setSaveError(null);
+  }, [apiKey, extraFields, projectSelector, baseUrl, selectedProjects]);
+
   if (!installation || !definition) {
     return (
       <div className="text-center p-8 portal-panel">
         <h3 className="text-sm font-semibold text-white mb-2">No plugin selected</h3>
-        <button onClick={() => navigateTo('settings')}
+        <button onClick={() => navigateTo('integrations')}
           className="portal-primary font-medium py-1.5 px-3 rounded text-xs">
-          Back to Settings
+          Back to Integrations
         </button>
       </div>
     );
   }
 
+  const id = definition.id.replace(/^plugin-/, '');
+  const guide = setup[id];
+  const privateFields = ['app_key', 'kubeconfig', 'webhook_url', 'service_account_json'];
+  const webhook = guide?.webhook ? apiUrl('/webhooks/' + guide.webhook) : '';
+  const working = saving || testState === 'testing';
+  const missing = (): string => {
+    if (guide?.key && !guide.key.includes('optional') && !apiKey.trim() && !installation.apiKeyHint) return 'Enter your ' + guide.key + '.';
+    if (guide?.url && id !== 'gitlab' && !baseUrl.trim()) return 'Enter the HTTPS server URL.';
+    if (guide?.selector && id !== 'render' && !projectSelector.trim()) return 'Enter the ' + guide.selector + '.';
+    const field = definition.configFields?.find(f => guide?.required?.includes(f.key)
+      && !extraFields[f.key]?.trim() && !installation.configuredSecrets?.includes(f.key));
+    return field ? 'Complete the ' + field.label + ' field.' : '';
+  };
+
   const handleTestConnection = async () => {
+    setSaveError(null);
+    if (missing()) { setSaveError(missing()); return; }
     setTestState('testing');
     try {
       const result = await api.plugins.test({
         id: installation.id,
         plugin_id: installation.pluginId,
         api_key: apiKey || undefined,
-        base_url: baseUrl || installation.baseUrl || undefined,
-        project_selector: projectSelector || installation.projectSelector || undefined,
+        base_url: baseUrl.trim(),
+        project_selector: projectSelector.trim(),
         config_data: extraFields,
       });
+      setTestMessage(result.message);
       setTestState(result.success ? 'success' : 'error');
-    } catch {
-      // Only the local demo mode may simulate a connection check.
-      setTestState(!isApiAvailable() && (apiKey || installation.apiKeyHint) ? 'success' : 'error');
+    } catch (err) {
+      setTestMessage(err instanceof Error ? err.message : 'Connection failed.');
+      setTestState('error');
     }
   };
 
   const handleSave = async () => {
     setSaveError(null);
+    if (missing()) { setSaveError(missing()); return; }
+    if (id === 'render' && !selectedProjects.length) { setSaveError('Select a Render project below.'); return; }
+    setSaving(true);
     try {
       await updatePluginConfig(installation.id, {
-        baseUrl: baseUrl || undefined,
-        projectSelector: projectSelector || undefined,
+        baseUrl: baseUrl.trim(),
+        projectSelector: projectSelector.trim(),
         enabledForProjects: selectedProjects,
         ...(Object.keys(extraFields).length > 0 ? { configData: extraFields } : {}),
-        ...(apiKey ? {
-          apiKey,
-          apiKeyHint: `${apiKey.slice(0, 4)}_••••••••••••••••••••${apiKey.slice(-4)}`,
-        } : {}),
+        apiKey: apiKey.trim() || undefined,
       });
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Failed to save configuration.');
       return;
+    } finally {
+      setSaving(false);
     }
-    setSaveSuccess(true);
     setApiKey('');
+    setExtraFields(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => !privateFields.includes(key))));
+    setSaveSuccess(true);
     const t = setTimeout(() => setSaveSuccess(false), 3000);
     // Note: cleanup not critical here since the component typically stays mounted
     // but we store it for correctness
@@ -124,12 +155,12 @@ export const PluginConfig: React.FC = () => {
   };
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
+    <div className="max-w-3xl mx-auto space-y-4 min-w-0 plugin-settings">
       {/* Back */}
-      <button onClick={() => navigateTo('settings')}
+      <button onClick={() => navigateTo('integrations')}
         className="flex items-center gap-2 text-sm font-semibold text-zinc-300 hover:text-white transition-colors">
         <ArrowLeft size={16} />
-        Back to Settings
+        Back to Integrations
       </button>
 
       {/* Header card */}
@@ -161,27 +192,6 @@ export const PluginConfig: React.FC = () => {
         </button>
       </div>
 
-      {saveSuccess && (
-        <div className="bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs rounded-lg p-3 flex items-center gap-2">
-          <CheckCircle size={14} />
-          Configuration saved.
-        </div>
-      )}
-
-      {saveError && (
-        <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-lg p-3 flex items-center gap-2">
-          <AlertCircle size={14} />
-          {saveError}
-        </div>
-      )}
-
-      {installation.errorMessage && (
-        <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-lg p-3 flex items-center gap-2">
-          <AlertCircle size={14} />
-          {installation.errorMessage}
-        </div>
-      )}
-
       {/* Auth / credentials */}
       <div className="portal-panel p-5 space-y-4">
         <h3 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider border-b border-white/[0.06] pb-2 flex items-center gap-2">
@@ -189,24 +199,24 @@ export const PluginConfig: React.FC = () => {
           Authentication Credentials
         </h3>
 
-        <div className="space-y-3 text-xs">
-          <div>
-            <label className="block font-semibold text-zinc-400 mb-1.5">
-              {definition.authMethod === 'api_key' ? 'API Key / Access Token'
-                : definition.authMethod === 'basic_auth' ? 'Password / Basic-auth secret'
-                : definition.authMethod === 'webhook' ? 'Webhook signing secret'
-                : 'OAuth Token'}
+        <p className="text-xs text-zinc-400 leading-relaxed">{guide?.help}
+          {guide?.link && <a href={guide.link} target="_blank" rel="noreferrer" className="ml-1 text-zinc-200 underline">Open account settings</a>}
+        </p>
+        <fieldset disabled={working} onChange={() => setSaveSuccess(false)} className="space-y-3 text-xs min-w-0">
+          {guide?.key && <div>
+            <label htmlFor="plugin-key" className="block font-semibold text-zinc-400 mb-1.5">
+              {guide.key}
             </label>
             <div className="relative">
               <input
-                type={showKey ? 'text' : 'password'}
+                id="plugin-key" autoComplete="off" type={showKey ? 'text' : 'password'}
                 value={apiKey}
                 onChange={e => setApiKey(e.target.value)}
-                placeholder={installation.apiKeyHint || `Enter ${definition.name} API key...`}
+                placeholder={installation.apiKeyHint || `Enter ${guide.key}`}
                 className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md py-2.5 pl-4 pr-10 text-xs font-mono"
               />
-              <button type="button" onClick={() => setShowKey(!showKey)}
-                className="absolute right-3 top-2.5 text-zinc-600 hover:text-zinc-400">
+              <button type="button" aria-label={showKey ? 'Hide credential' : 'Show credential'} onClick={() => setShowKey(!showKey)}
+                className="absolute inset-y-0 right-0 w-10 grid place-items-center text-zinc-500 hover:text-zinc-300">
                 {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
               </button>
             </div>
@@ -215,61 +225,59 @@ export const PluginConfig: React.FC = () => {
             )}
             <p className="text-[10px] text-zinc-600 mt-1 flex items-center gap-1">
               <Info size={10} />
-              Credentials are stored encrypted. Never exposed in the frontend.
+              Leave a saved credential blank to keep it.
             </p>
-          </div>
+          </div>}
 
-          {definition.authMethod === 'api_key' && (
+          {guide?.url && (
             <div>
-              <label className="block font-semibold text-zinc-400 mb-1.5">Base URL <span className="text-zinc-600">(optional for self-hosted)</span></label>
+              <label className="block font-semibold text-zinc-400 mb-1.5">Base URL <span className="text-zinc-600">{id === 'gitlab' ? '(optional)' : '(required)'}</span></label>
               <div className="relative">
                 <Link className="absolute left-3 top-2.5 text-zinc-600" size={14} />
                 <input type="url" value={baseUrl} onChange={e => setBaseUrl(e.target.value)}
-                  placeholder={`https://${definition.name.toLowerCase()}.your-company.com`}
+                  placeholder={guide.url}
                   className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md py-2.5 pl-10 pr-4 text-xs font-mono" />
               </div>
             </div>
           )}
 
-          <div>
-            <label className="block font-semibold text-zinc-400 mb-1.5">
-              {installation.pluginId.replace(/^plugin-/, '') === 'vercel' ? 'Vercel Project Name / ID' : 'Project / Service Selector'}
-            </label>
+          {guide?.selector && <div>
+            <label className="block font-semibold text-zinc-400 mb-1.5">{guide.selector}</label>
             <input type="text" value={projectSelector} onChange={e => setProjectSelector(e.target.value)}
-              placeholder={installation.pluginId.replace(/^plugin-/, '') === 'vercel' ? 'e.g. testing-brown-delta' : 'e.g. devcorp/my-service or org-id'}
+              placeholder={id === 'render' ? 'Auto-detect by repository and branch' : guide.selector}
               className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md py-2.5 px-4 text-xs font-mono" />
-          </div>
+          </div>}
 
           {(definition.configFields || []).map(field => (
             <div key={field.key}>
-              <label className="block font-semibold text-zinc-400 mb-1.5">{field.label}</label>
+              <label className="block font-semibold text-zinc-400 mb-1.5">{field.label} {guide?.required?.includes(field.key) && <span className="text-zinc-500">· required</span>}</label>
               {field.textarea ? (
                 <textarea rows={4} value={extraFields[field.key] || ''}
                   onChange={e => setExtraFields(prev => ({ ...prev, [field.key]: e.target.value }))}
-                  placeholder={field.placeholder || ''}
+                  placeholder={installation.configuredSecrets?.includes(field.key) ? 'Saved · leave blank to keep' : field.placeholder || ''}
                   spellCheck={false}
                   className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md py-2.5 px-4 text-xs font-mono resize-y" />
               ) : (
-                <input type={field.secret ? 'password' : 'text'}
+                <input autoComplete="off" type={field.secret || privateFields.includes(field.key) ? 'password' : 'text'}
                   value={extraFields[field.key] || ''}
                   onChange={e => setExtraFields(prev => ({ ...prev, [field.key]: e.target.value }))}
-                  placeholder={field.placeholder || ''}
+                  placeholder={installation.configuredSecrets?.includes(field.key) ? 'Saved · leave blank to keep' : field.placeholder || ''}
                   className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md py-2.5 px-4 text-xs font-mono" />
               )}
               {field.help && <p className="text-[10px] text-zinc-600 mt-1">{field.help}</p>}
             </div>
           ))}
-        </div>
+        </fieldset>
 
         {/* Test connection */}
         <div className="pt-3 border-t border-white/[0.06]">
           <div className="flex items-center gap-2 flex-wrap">
-            <button onClick={handleTestConnection}
+            <button disabled={working} onClick={handleTestConnection}
               className="flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200 border border-white/[0.06] hover:border-white/10 px-3 py-1.5 rounded-lg transition-all">
               <RefreshCw size={12} className={testState === 'testing' ? 'animate-spin' : ''} />
               {testState === 'testing' ? 'Testing...' : 'Test Connection'}
             </button>
-            {(installation.pluginId === 'plugin-slack' || installation.pluginId === 'plugin-msteams') && (
+            {installation.oauthAvailable && (installation.pluginId === 'plugin-slack' || installation.pluginId === 'plugin-msteams') && (
               <button
                 onClick={async () => {
                   setOauthBusy(true);
@@ -277,7 +285,8 @@ export const PluginConfig: React.FC = () => {
                     const provider = installation.pluginId === 'plugin-slack' ? 'slack' : 'teams';
                     const { url } = await api.plugins.oauthStart(provider, installation.id);
                     window.location.href = url;
-                  } catch {
+                  } catch (err) {
+                    setSaveError(err instanceof Error ? err.message : 'Provider sign-in is unavailable.');
                     setOauthBusy(false);
                   }
                 }}
@@ -293,13 +302,13 @@ export const PluginConfig: React.FC = () => {
           {testState === 'success' && (
             <div className="mt-2 flex items-center gap-2 text-[11px] text-emerald-400 font-mono">
               <CheckCircle size={12} />
-              Connection successful — credentials valid.
+              {testMessage} Save to apply these settings.
             </div>
           )}
           {testState === 'error' && (
             <div className="mt-2 flex items-center gap-2 text-[11px] text-red-400 font-mono">
               <AlertCircle size={12} />
-              Connection failed — check credentials or base URL.
+              {testMessage || 'Connection failed. Check the credentials.'}
             </div>
           )}
           {definition.category === 'collaboration' && (
@@ -341,39 +350,13 @@ export const PluginConfig: React.FC = () => {
         </div>
       </div>
 
-      {/* Webhook info */}
-      <div className="portal-panel p-5 space-y-3">
-        <h3 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider border-b border-white/[0.06] pb-2 flex items-center gap-2">
-          <Activity size={14} className="text-zinc-500" />
-          Webhook Configuration
-        </h3>
-        <div className="space-y-2 text-xs">
-          <div>
-            <label className="block font-semibold text-zinc-400 mb-1">Inbound Webhook URL</label>
-            <div className="bg-black/20 border border-white/5 text-zinc-500 font-mono text-[11px] rounded-md p-2.5 flex items-center justify-between gap-2">
-              <span className="truncate">{installation.webhookUrl || `https://api.devcorp-idp.com/webhooks/${definition.name.toLowerCase()}`}</span>
-              <span className="text-[9px] text-zinc-600 shrink-0">READ-ONLY</span>
-            </div>
-            <p className="text-[10px] text-zinc-600 mt-1">Register this URL in your {definition.name} dashboard to receive events.</p>
-          </div>
-          {installation.webhookSecret && (
-            <div>
-              <label className="block font-semibold text-zinc-400 mb-1">Webhook Signing Secret</label>
-              <div className="bg-black/20 border border-white/5 text-zinc-600 font-mono text-[11px] rounded-md p-2.5">
-                ••••••••••••••••••••
-              </div>
-            </div>
-          )}
-          <div>
-            <label className="block font-semibold text-zinc-400 mb-1">Supported Webhook Events</label>
-            <div className="flex flex-wrap gap-1.5">
-              {(definition.webhookEvents || []).map(ev => (
-                <span key={ev} className="text-[9px] font-mono bg-black/20 border border-white/5 text-zinc-500 px-2 py-0.5 rounded">{ev}</span>
-              ))}
-            </div>
-          </div>
+      {webhook && (
+        <div className="portal-panel p-5 text-xs space-y-2">
+          <h3 className="font-semibold text-zinc-200">Inbound webhook</h3>
+          <code className="block break-all select-all">{webhook}</code>
+          <p className="text-zinc-400">Optional. Configure webhook signing with your Aether administrator before enabling delivery.</p>
         </div>
-      </div>
+      )}
 
       {/* Enabled projects */}
       <div className="portal-panel p-5 space-y-3">
@@ -381,9 +364,10 @@ export const PluginConfig: React.FC = () => {
           Enabled for Projects
         </h3>
         <div className="space-y-2">
-          {projects.map(p => (
+          {id === 'render' && <p className="text-xs text-zinc-400">Select the Render projects you own. Web and API releases appear separately.</p>}
+          {projects.filter(p => id !== 'render' || p.provider === 'render').map(p => (
             <label key={p.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-white/[0.02] cursor-pointer transition-all">
-              <input type="checkbox" checked={selectedProjects.includes(p.id)}
+              <input type="checkbox" disabled={working} checked={selectedProjects.includes(p.id)}
                 onChange={() => toggleProject(p.id)}
                 className="w-4 h-4 bg-black/30 border-white/[0.06] rounded" />
               <div className="text-xs">
@@ -420,22 +404,8 @@ export const PluginConfig: React.FC = () => {
         </div>
       )}
 
-      {/* Required permissions */}
-      <div className="portal-panel p-5 space-y-3">
-        <h3 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider border-b border-white/[0.06] pb-2 flex items-center gap-2">
-          <Shield size={14} className="text-zinc-500" />
-          Required Permissions
-        </h3>
-        <div className="flex flex-wrap gap-2">
-          {definition.requiredPermissions.map(perm => (
-            <span key={perm} className="text-[10px] font-mono text-zinc-400 bg-black/20 border border-white/5 px-2 py-1 rounded flex items-center gap-1">
-              <CheckCircle size={10} className="text-emerald-500" />
-              {perm}
-            </span>
-          ))}
-        </div>
-        <p className="text-[10px] text-zinc-600">Plugin permissions follow least-privilege principles. Only request what is shown above.</p>
-      </div>
+      {saveError && <p role="alert" className="text-sm text-red-400">{saveError}</p>}
+      {saveSuccess && <p role="status" className="text-sm text-emerald-400">{isApiAvailable() ? 'Connection verified and saved.' : 'Demo settings updated.'}</p>}
 
       {/* Save button */}
       <div className="flex justify-end items-center gap-3">
@@ -445,10 +415,10 @@ export const PluginConfig: React.FC = () => {
           </span>
         )}
         {isAdmin && (
-          <button onClick={handleSave}
+          <button disabled={working} onClick={handleSave}
             className="portal-primary font-medium py-2 px-6 rounded-lg text-xs transition-all flex items-center gap-1.5">
             <Save size={14} />
-            Save Configuration
+            {saving ? 'Verifying…' : 'Verify & save'}
           </button>
         )}
       </div>

@@ -20,6 +20,8 @@
 }
 .auth-card {
   margin: auto;
+  min-width: 0;
+  box-sizing: border-box;
   width: min(100%, 424px);
   padding: clamp(20px, 4vw, 32px);
 }
@@ -55,7 +57,9 @@
   color: var(--dim);
 }
 .auth-divider::before, .auth-divider::after { content: ""; height: 1px; flex: 1; background: var(--stroke); }
-.auth-card form { display: grid; gap: 16px; }
+.auth-card form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.auth-card form > *, .auth-input { min-width: 0; width: 100%; box-sizing: border-box; }
+.auth-input > svg, .auth-input button { flex-shrink: 0; }
 .auth-card label { font-size: 13px; font-weight: 500; color: var(--soft); }
 .auth-input {
   display: flex;
@@ -73,7 +77,8 @@
 .auth-input button { display: grid; place-items: center; width: 42px; height: 100%; }
 .auth-input button:hover { color: var(--ink); }
 .workspace .auth-input input {
-  flex: 1;
+  flex: 1 1 0%;
+  width: 0;
   min-width: 0;
   height: 100%;
   padding-right: 8px;
@@ -85,6 +90,11 @@
   outline: none;
 }
 .workspace .auth-input input::placeholder { color: var(--dim) !important; }
+.workspace .auth-input input:is(:autofill, :-webkit-autofill) {
+  -webkit-text-fill-color: var(--ink);
+  caret-color: var(--ink);
+  box-shadow: inset 0 0 0 1000px var(--canvas) !important;
+}
 .auth-card .portal-primary { height: 42px; margin-top: 5px; font-size: 14px; }
 .auth-card .auth-error {
   color: var(--negative);
@@ -98,8 +108,11 @@
   .auth-bar .workspace-brand { font-size: 21px; height: 59px; }
   .auth-bar .portal-segments button { padding-inline: 8px; }
   .workspace .auth-input input { font-size: 16px; }
-  .auth-body { padding: 12px; }
-  .auth-card { padding: 16px; }
+  .auth-body { padding: 14px max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+  .auth-card { padding: clamp(14px, 4.5vw, 20px); }
+  .auth-card form { gap: 12px; }
+  .auth-card .portal-primary { margin-top: 2px; }
+  .auth-card .auth-input { margin-top: 5px; }
   .auth-card h1 { font-size: 21px; }
   .auth-card .portal-segments { margin: 14px 0; }
   .auth-card .provider-button { height: 40px; margin-bottom: 8px; }

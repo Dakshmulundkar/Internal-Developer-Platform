@@ -189,7 +189,7 @@ export const ProjectDetails: React.FC = () => {
                   {webUrl && <a className="portal-primary px-3 py-2 flex items-center gap-2" href={webUrl} target="_blank" rel="noreferrer">Visit App <ExternalLink size={12} /></a>}
                   {apiHealth && <a className="portal-secondary px-3 py-2 flex items-center gap-2" href={apiHealth} target="_blank" rel="noreferrer">API health <ExternalLink size={12} /></a>}
                 </div>
-                <p className="text-zinc-500">Deployment history imported from Render. Manage releases in Render.</p>
+                <p className="text-zinc-500">Connect Render in Integrations to view previous releases for recovery.</p>
               </div>
             ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-white/[0.02] p-4 rounded-lg border border-white/[0.06] text-xs">
@@ -221,9 +221,11 @@ export const ProjectDetails: React.FC = () => {
             )}
             <div className="flex flex-wrap gap-3 border-t border-white/[0.06] pt-4">
               {renderProject ? (
+                <>
+                <button onClick={() => navigateTo('rollback-recovery', { projectId: project.id })} className="portal-primary px-3 py-2 text-xs flex items-center gap-2"><RefreshCw size={14} />Rollback recovery</button>
                 <button onClick={() => setActiveTab('deployments')} className="portal-secondary px-3 py-2 text-xs flex items-center gap-2">
                   <History size={14} />View deployments
-                </button>
+                </button></>
               ) : <button onClick={() => navigateTo('rollback-recovery', { projectId: project.id })}
                 className="portal-primary font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5">
                 <RefreshCw size={14} />Initiate Rollback Recovery

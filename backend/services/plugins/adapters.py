@@ -29,7 +29,9 @@ class GrafanaAdapter(BaseAdapter):
     plugin_ids = ("plugin-grafana",)
 
     async def test(self, ctx: PluginCtx) -> TestResult:
-        url = (ctx.base_url or "https://g-8949d28229f3479a838dc2a11b811802.grafana.net").rstrip("/")
+        url = (ctx.base_url or "").rstrip("/")
+        if not url or not ctx.token:
+            return TestResult(False, "Enter the Grafana URL and service account token.")
         if err := _safe(url):
             return TestResult(False, err)
         headers = {}
@@ -37,9 +39,9 @@ class GrafanaAdapter(BaseAdapter):
             headers["Authorization"] = f"Bearer {ctx.token}"
         try:
             async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-                resp = await client.get(f"{url}/api/health", headers=headers)
+                resp = await client.get(f"{url}/api/search", headers=headers)
                 if resp.status_code == 200:
-                    return TestResult(True, f"Grafana reachable at {url} (HTTP 200). Monitoring webhook active.")
+                    return TestResult(True, "Grafana accepted the service account.")
                 return TestResult(False, f"Grafana at {url} returned HTTP {resp.status_code}. Check base URL and API key.")
         except Exception as exc:
             return TestResult(False, f"Could not reach Grafana at {url}: {exc}")
@@ -87,12 +89,14 @@ class GitHubAdapter(BaseAdapter):
     plugin_ids = ("plugin-github", "plugin-github-actions")
 
     async def test(self, ctx: PluginCtx) -> TestResult:
+        if not ctx.token or "••••" in ctx.token:
+            return TestResult(False, "Enter a GitHub access token.")
         headers = {"Accept": "application/vnd.github.v3+json"}
         if ctx.token and "••••" not in ctx.token:
             headers["Authorization"] = f"token {ctx.token}"
         try:
             async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-                resp = await client.get("https://api.github.com/zen", headers=headers)
+                resp = await client.get("https://api.github.com/user", headers=headers)
                 if resp.status_code == 200:
                     return TestResult(True, "Connected to GitHub API.")
                 return TestResult(False, f"GitHub API returned HTTP {resp.status_code}. Check token.")

@@ -6,6 +6,7 @@ from database import supabase
 from services.incident_service import create_from_alert
 from services.plugins.base import PluginCtx
 from services.plugins.crypto import decrypt_key
+from services.plugins.fields import reveal
 from services.plugins.registry import get_adapter, normalize_plugin_id
 
 logger = logging.getLogger(__name__)
@@ -62,12 +63,22 @@ async def sync_all_plugins() -> None:
 
         try:
             adapter = get_adapter(pid)
+            config = reveal(plugin.get("config_data"))
+            if pid == "plugin-render":
+                scope = plugin.get("enabled_for_projects") or []
+                if not scope:
+                    continue
+                config["_render_projects"] = (supabase.table("projects")
+                    .select("id,repo_owner,repo_name,branch,provider")
+                    .eq("owner_id", plugin["installed_by"]).in_("id", scope).execute().data or [])
+                if not config["_render_projects"]:
+                    continue
             ctx = PluginCtx(
                 plugin_id=pid,
                 token=decrypt_key(plugin.get("api_key_encrypted")),
                 base_url=plugin.get("base_url") or "",
                 project_selector=plugin.get("project_selector") or "",
-                config=plugin.get("config_data") or {},
+                config=config,
                 installation_id=plugin.get("id"),
             )
             alerts = await adapter.fetch(ctx)
@@ -143,10 +154,14 @@ async def sync_all_plugins() -> None:
                     supabase.table("deployments")
                     .select("id")
                     .eq("project_id", dep["project_id"])
-                    .eq("version", dep["version"])
+                    .eq("external_event_id" if pid == "plugin-render" else "version",
+                        dep["external_event_id"] if pid == "plugin-render" else dep["version"])
                     .execute()
                 )
                 if existing_dep.data:
+                    if pid == "plugin-render":
+                        # Preserve imported service URLs, version labels and commit metadata.
+                        dep = {"status": dep["status"]}
                     supabase.table("deployments").update(dep).eq("id", existing_dep.data[0]["id"]).execute()
                 else:
                     supabase.table("deployments").insert(dep).execute()

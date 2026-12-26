@@ -110,7 +110,7 @@ interface PlatformContextProps {
   markAllNotificationsRead: () => void;
   
   // Plugin Actions
-  installPlugin: (pluginId: string) => void;
+  installPlugin: (pluginId: string) => Promise<string | undefined>;
   uninstallPlugin: (installationId: string) => void;
   updatePluginConfig: (installationId: string, config: Partial<PluginInstallation> & { apiKey?: string }) => Promise<void>;
   
@@ -576,6 +576,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       installedById: (r.installed_by as string) || '',
       enabledForProjects: (r.enabled_for_projects as string[]) || [],
       configData: cfg,
+      configuredSecrets: Array.isArray(r.configured_secrets) ? r.configured_secrets as string[] : [],
+      oauthAvailable: r.oauth_available === true,
     };
   };
 
@@ -619,6 +621,20 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Refresh live data from API
   const currentUserId = useRef(user?.id);
+  useEffect(() => {
+    if (!user) return;
+    const params = new URLSearchParams(window.location.search);
+    const connected = params.get('plugin_connected');
+    if (connected && pluginInstallations.some(row => row.id === connected)) {
+      window.history.replaceState({}, '', window.location.pathname);
+      navigateTo('plugin-config', { pluginId: connected });
+    } else if (params.get('oauth_error')) {
+      window.history.replaceState({}, '', window.location.pathname);
+      navigateTo('integrations');
+      alert('Connection cancelled or expired. Reopen the integration to try again.');
+    }
+  }, [user, pluginInstallations]);
+
   const refreshVersion = useRef(0);
   useEffect(() => {
     currentUserId.current = user?.id;
@@ -2034,7 +2050,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   // Plugin Actions
-  const installPlugin = (pluginId: string) => {
+  const installPlugin = async (pluginId: string) => {
     if (!user) return;
     const def = pluginDefinitions.find(d => d.id === pluginId);
     if (!def) return;
@@ -2051,25 +2067,13 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       enabledForProjects: [],
       recentEvents: [{ message: 'Plugin installed. Configure credentials to connect.', timestamp: new Date().toISOString(), type: 'info' }],
     };
-    setPluginInstallations(prev => [...prev, newInst]);
-
-    if (isApiAvailable()) {
-      api.plugins.create({
-        plugin_id: pluginId,
-        plugin_name: def.name,
-        category: def.category,
-        status: 'disconnected',
-      }).then(res => {
-        if (res && (res as Record<string, unknown>).id) {
-          const rec = res as Record<string, unknown>;
-          setPluginInstallations(prev => prev.map(p => p.id === tempId ? { ...p, id: rec.id as string } : p));
-        }
-      }).catch(err => {
-        console.error('[plugins] Create failed:', err);
-        setPluginInstallations(prev => prev.filter(p => p.id !== tempId));
-        alert('Failed to install plugin on the server. Please try again.');
-      });
-    }
+    const installed = isApiAvailable()
+      ? mapRemotePlugin(await api.plugins.create({
+          plugin_id: pluginId, plugin_name: def.name, category: def.category,
+        }))
+      : newInst;
+    if (!installed.id || currentUserId.current !== user.id) return;
+    setPluginInstallations(prev => [...prev.filter(p => p.id !== installed.id), installed]);
 
     const newAudit: AuditLog = {
       id: 'a_' + Math.random().toString(36).substr(2, 9),
@@ -2089,6 +2093,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       read: false,
       createdAt: new Date().toISOString(),
     }, ...prev]);
+    return installed.id;
   };
 
   const uninstallPlugin = (installationId: string) => {
@@ -2120,57 +2125,23 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const updatePluginConfig = async (installationId: string, config: Partial<PluginInstallation> & { apiKey?: string }) => {
     if (!user) return;
 
-    // Optimistic UI update
-    setPluginInstallations(prev => prev.map(p => {
-      if (p.id !== installationId) return p;
-      const updated = { ...p, ...config };
-      if (config.apiKey || config.apiKeyHint) {
-        updated.status = 'connected';
-        updated.lastSyncAt = new Date().toISOString();
-        updated.errorMessage = undefined;
-      }
-      return updated;
-    }));
-
-    // Persist to Supabase via backend
     if (isApiAvailable()) {
-      try {
-        const payload: Record<string, unknown> = {};
-        if (config.apiKey !== undefined && config.apiKey !== '' && !config.apiKey.includes('••••')) {
-          payload.api_key = config.apiKey;
-        }
-        if (config.apiKeyHint !== undefined && !config.apiKeyHint.includes('••••')) {
-          payload.api_key_hint = config.apiKeyHint;
-        }
-        if (config.status !== undefined) payload.status = config.status;
-        if (config.enabledForProjects !== undefined) payload.enabled_for_projects = config.enabledForProjects;
-        if (config.baseUrl !== undefined) payload.base_url = config.baseUrl;
-        if (config.projectSelector !== undefined) payload.project_selector = config.projectSelector;
-        if (config.configData !== undefined) payload.config_data = config.configData;
-        if (config.apiKey) payload.status = 'connected';
-
-        if (Object.keys(payload).length > 0) {
-          const updated = await api.plugins.update(installationId, payload);
-          if (updated && (updated as Record<string, unknown>).id) {
-            const serverPlugin = updated as Record<string, unknown>;
-            setPluginInstallations(prev => prev.map(p => (p.id === installationId || p.id === serverPlugin.id) ? {
-              ...p,
-              id: (serverPlugin.id as string) || p.id,
-              status: (serverPlugin.status as PluginInstallation['status']) || p.status,
-              apiKeyHint: (serverPlugin.api_key_hint as string) || p.apiKeyHint,
-              baseUrl: (serverPlugin.base_url as string) || p.baseUrl,
-              projectSelector: (serverPlugin.project_selector as string) || p.projectSelector,
-              lastSyncAt: p.lastSyncAt || new Date().toISOString(),
-            } : p));
-          }
-        }
-        // Auto refresh platform data after saving plugin config
-        await refreshData();
-      } catch (err) {
-        console.error('[plugins] Failed to persist config to backend:', err);
-        await refreshData();
-        throw err;
-      }
+      const updated = await api.plugins.update(installationId, {
+        api_key: config.apiKey || undefined,
+        base_url: config.baseUrl,
+        project_selector: config.projectSelector,
+        config_data: config.configData,
+        enabled_for_projects: config.enabledForProjects,
+        status: config.status,
+      });
+      if (currentUserId.current !== user.id) return;
+      setPluginInstallations(prev => prev.map(p => p.id === installationId ? mapRemotePlugin(updated) : p));
+    } else {
+      setPluginInstallations(prev => prev.map(p => p.id === installationId ? {
+        ...p, status: config.apiKey ? 'connected' : p.status,
+        enabledForProjects: config.enabledForProjects || [],
+        baseUrl: config.baseUrl, projectSelector: config.projectSelector,
+      } : p));
     }
 
     const inst = pluginInstallations.find(p => p.id === installationId);

@@ -1,14 +1,16 @@
 """Plugin installations router — list, upsert, delete, and test plugin configs."""
 
 import logging
-from threading import Lock
-from datetime import datetime, timezone
+from urllib.parse import urlsplit
+from config import settings
+from fastapi.concurrency import run_in_threadpool
+from services.plugins import fields
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
-from database import supabase
+from database import execute_async, supabase
 from dependencies import get_current_user
 from services.plugins import crypto
 from services.plugins.base import PluginCtx
@@ -61,307 +63,175 @@ class PluginTestRequest(BaseModel):
 
 
 def _format_plugin_record(record: dict) -> dict:
-    """Format plugin record for frontend consumption (hide raw encrypted keys, supply hints)."""
     rec = normalize_record(record)
-    stored_key = rec.pop("api_key_encrypted", None)
-
-    if not rec.get("api_key_hint"):
-        api_key = crypto.decrypt_key(stored_key) if stored_key else ""
-        if api_key:
-            if "••••" in str(api_key):
-                rec["api_key_hint"] = str(api_key)
-            elif len(str(api_key)) >= 8:
-                s = str(api_key)
-                rec["api_key_hint"] = f"{s[:4]}_••••••••••••••••••••{s[-4:]}"
-            else:
-                rec["api_key_hint"] = "••••••••"
-        else:
-            rec["api_key_hint"] = ""
+    value = crypto.decrypt_key(rec.pop("api_key_encrypted", None))
+    rec["api_key_hint"] = ("••••" + value[-4:] if len(value) > 8 else "••••" if value else "")
+    cfg = rec.get("config_data") or {}
+    rec["configured_secrets"] = sorted(key for key in fields.PRIVATE if cfg.get(key))
+    rec["config_data"] = fields.public_fields(cfg)
+    if rec["plugin_id"] == "plugin-discord":
+        if rec.get("base_url"):
+            rec["configured_secrets"].append("webhook_url")
+        rec["base_url"] = ""
+    rec.pop("webhook_url", None)
+    if rec["plugin_id"] in ("plugin-slack", "plugin-msteams"):
+        prefix = "SLACK" if rec["plugin_id"] == "plugin-slack" else "MS"
+        rec["oauth_available"] = all(getattr(settings, prefix + key, "") for key in ("_CLIENT_ID", "_CLIENT_SECRET"))
+    if rec.get("status") == "connected" and not value and not rec["configured_secrets"] and rec["plugin_id"] != "plugin-prometheus":
+        rec["status"] = "disconnected"
     return rec
 
 
-_seed_locks = [Lock() for _ in range(128)]
-
-
-@router.get("", summary="List plugin installations for the current user")
+@router.get("")
 def list_plugins(current_user=Depends(get_current_user)):
-    user_id = _get_user_id(current_user)
-    # The first read also seeds defaults. Serialize this read/insert per user.
-    with _seed_locks[hash(user_id) % len(_seed_locks)]:
-        return _load_plugins(user_id)
+    return _load_plugins(_get_user_id(current_user))
 
 
-def _load_plugins(user_id: str):
+def _load_plugins(user_id):
+    rows = supabase.table("plugin_installations").select("*").eq("installed_by", user_id).execute()
+    return [_format_plugin_record(row) for row in rows.data or []]
+
+
+def _owned(user_id, identifier):
+    key = "id" if is_valid_uuid(identifier) else "plugin_id"
+    rows = supabase.table("plugin_installations").select("*").eq(
+        "installed_by", user_id).eq(key, identifier).limit(1).execute()
+    if not rows.data:
+        raise HTTPException(404, "Plugin installation not found.")
+    return normalize_record(rows.data[0])
+
+
+def _context(row, body):
+    pid = normalize_plugin_id(row.get("plugin_id") or body.plugin_id)
+    if not get_adapter(pid).plugin_ids or (body.plugin_id and normalize_plugin_id(body.plugin_id) != pid):
+        raise HTTPException(400, "Choose a supported integration matching the installation.")
+    cfg = fields.reveal(row.get("config_data"))
+    if pid == "plugin-discord" and row.get("base_url"):
+        cfg.setdefault("webhook_url", row["base_url"])
+    for key, value in (body.config_data or {}).items():
+        if key.startswith(("ms_", "slack_")) or key in {"access_token", "refresh_token", "client_secret"}:
+            continue
+        if key in fields.PRIVATE and not value:
+            continue
+        cfg[key] = value.strip() if isinstance(value, str) else value
+    url = (body.base_url if body.base_url is not None else row.get("base_url") or "").strip().rstrip("/")
+    if pid == "plugin-discord":
+        if url:
+            cfg["webhook_url"] = url
+        url = ""
+    if url:
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise HTTPException(400, "Use a public HTTPS base URL without credentials or query parameters.")
+    token = (body.api_key or "").strip()
+    if not token or "••••" in token:
+        if url and url != (row.get("base_url") or "").rstrip("/") and row.get("api_key_encrypted"):
+            raise HTTPException(400, "Enter the token again when changing the server URL.")
+        token = crypto.decrypt_key(row.get("api_key_encrypted"))
+    selector = (body.project_selector if body.project_selector is not None else row.get("project_selector") or "").strip()
+    return PluginCtx(plugin_id=pid, token=token, base_url=url, project_selector=selector,
+                     config=cfg, installation_id=row.get("id"))
+
+
+async def _verify(ctx):
+    if not ctx.token and ctx.plugin_id not in {"plugin-gcp", "plugin-kubernetes", "plugin-discord", "plugin-prometheus"}:
+        return False, "Enter a credential or connect with the provider first."
     try:
-        res = (
-            supabase.table("plugin_installations")
-            .select("*")
-            .eq("installed_by", user_id)
-            .execute()
-        )
-        data = res.data or []
-
-        # Auto-seed default plugins if none exist for this user
-        if not data:
-            # Query user projects to associate with
-            p_res = supabase.table("projects").select("id").eq("owner_id", user_id).execute()
-            user_project_ids = [p["id"] for p in (p_res.data or [])]
-
-            default_seeds = [
-                {
-                    "installed_by": user_id,
-                    "plugin_id": "plugin-vercel",
-                    "plugin_name": "Vercel",
-                    "category": "deployment",
-                    "status": "connected",
-                    "base_url": "https://api.vercel.com",
-                    "project_selector": "",
-                    "api_key_encrypted": None,
-                    "enabled_for_projects": user_project_ids,
-                },
-                {
-                    "installed_by": user_id,
-                    "plugin_id": "plugin-grafana",
-                    "plugin_name": "Grafana Cloud",
-                    "category": "monitoring",
-                    "status": "connected",
-                    "base_url": "https://g-8949d28229f3479a838dc2a11b811802.grafana.net",
-                    "project_selector": "",
-                    "api_key_encrypted": None,
-                    "enabled_for_projects": user_project_ids,
-                },
-                {
-                    "installed_by": user_id,
-                    "plugin_id": "plugin-github-actions",
-                    "plugin_name": "GitHub Actions",
-                    "category": "deployment",
-                    "status": "connected",
-                    "base_url": "https://api.github.com",
-                    "project_selector": "Internal-Developer-Platform",
-                    "api_key_encrypted": None,
-                    "enabled_for_projects": user_project_ids,
-                },
-                {
-                    "installed_by": user_id,
-                    "plugin_id": "plugin-sentry",
-                    "plugin_name": "Sentry",
-                    "category": "error_tracking",
-                    "status": "disconnected",
-                    "base_url": "https://sentry.io",
-                    "project_selector": "",
-                    "enabled_for_projects": user_project_ids,
-                },
-            ]
-
-            insert_res = supabase.table("plugin_installations").insert(default_seeds).execute()
-            data = insert_res.data or default_seeds
-
-        return [_format_plugin_record(r) for r in data]
-    except Exception as exc:
-        logger.error("list_plugins failed: %s", exc)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to load plugins") from exc
-
-
-@router.patch("/{installation_id}", summary="Update plugin configuration")
-async def update_plugin(
-    installation_id: str,
-    body: PluginConfigUpdate,
-    current_user=Depends(get_current_user),
-):
-    user_id = _get_user_id(current_user)
-
-    try:
-        query = supabase.table("plugin_installations").select("*")
-        if is_valid_uuid(installation_id):
-            query = query.eq("id", installation_id)
-        else:
-            query = query.eq("plugin_id", installation_id)
-        existing = query.eq("installed_by", user_id).limit(1).execute()
+        result = await get_adapter(ctx.plugin_id).test(ctx)
+        message = result.message
+        if not result.success and ("https://" in message or "http://" in message or len(message) > 220):
+            message = "Could not verify the connection. Check the server address, credentials and access permissions."
+        for value in [ctx.token, *(ctx.config.get(key) for key in fields.PRIVATE)]:
+            if value:
+                message = message.replace(str(value), "[hidden]")
+        return result.success, message
     except Exception:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plugin installation not found")
+        return False, "Provider unavailable. Check the connection details and try again."
 
-    if not existing.data:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plugin installation not found")
 
-    current_record = existing.data[0]
-    real_id = current_record["id"]
+def _credentials(ctx):
+    try:
+        update = {"config_data": fields.protect(ctx.config), "base_url": ctx.base_url,
+                  "project_selector": ctx.project_selector, "status": "connected"}
+        if ctx.token:
+            update["api_key_encrypted"] = fields.encrypt(ctx.token)
+        return update
+    except ValueError as exc:
+        raise HTTPException(503, str(exc)) from exc
 
-    update_data: dict[str, Any] = {}
-    if body.status is not None:
-        update_data["status"] = body.status
-    elif body.api_key:
-        update_data["status"] = "connected"
 
-    # Save real API key if supplied (ignore hints with masked bullets)
-    if body.api_key is not None and body.api_key.strip() and "••••" not in body.api_key:
-        real_key = body.api_key.strip()
-        update_data["api_key_encrypted"] = crypto.encrypt_key(real_key)
-        update_data["status"] = "connected"
-        if len(real_key) >= 8:
-            update_data["api_key_hint"] = f"{real_key[:4]}_••••••••••••••••••••{real_key[-4:]}"
-        else:
-            update_data["api_key_hint"] = "••••••••"
-
-    if body.base_url is not None:
-        update_data["base_url"] = body.base_url
-
-    if body.project_selector is not None:
-        update_data["project_selector"] = body.project_selector
-
+async def _save(row, body, user_id):
+    ctx = _context(row, body)
+    ok, message = await _verify(ctx)
+    if not ok:
+        raise HTTPException(400, message)
+    update = _credentials(ctx)
     if body.enabled_for_projects is not None:
-        update_data["enabled_for_projects"] = _validate_enabled_projects(user_id, body.enabled_for_projects)
-
-    if body.plugin_name is not None:
-        update_data["plugin_name"] = body.plugin_name
-
-    if body.category is not None:
-        update_data["category"] = body.category
-
-    if body.webhook_url is not None:
-        update_data["webhook_url"] = body.webhook_url
-
-    if body.config_data is not None:
-        merged = dict(current_record.get("config_data") or {})
-        merged.update(body.config_data)
-        update_data["config_data"] = merged
-
-    update_data["last_sync_at"] = datetime.now(timezone.utc).isoformat()
-
-    try:
-        res = (
-            supabase.table("plugin_installations")
-            .update(update_data)
-            .eq("id", real_id)
-            .execute()
-        )
-        record = res.data[0] if res.data else {**current_record, **update_data}
-        return _format_plugin_record(record)
-    except Exception as exc:
-        logger.error("update_plugin failed: %s", exc)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update plugin configuration") from exc
+        ids = await run_in_threadpool(_validate_enabled_projects, user_id, body.enabled_for_projects)
+        if set(ids) != set(body.enabled_for_projects):
+            raise HTTPException(403, "Project access changed. Refresh your project selection.")
+        if ctx.plugin_id == "plugin-render":
+            from services import render_releases as render
+            if not ids:
+                raise HTTPException(400, "Select a Render project.")
+            selected = await execute_async(supabase.table("projects")
+                .select("id,repo_owner,repo_name,branch,provider")
+                .eq("owner_id", user_id).eq("provider", "render").in_("id", ids))
+            if {p["id"] for p in selected.data or []} != set(ids):
+                raise HTTPException(403, "Select only Render projects that you own.")
+            try:
+                async with render.client(ctx.token) as client:
+                    for project in selected.data:
+                        matches = [svc async for svc in render.services(client, project, ctx.project_selector)]
+                        if not matches:
+                            raise HTTPException(400, "No service matched this repository and branch. Check your key and optional service IDs.")
+            except render.RenderError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        update["enabled_for_projects"] = ids
+    return update
 
 
-@router.post("", summary="Create a plugin installation")
-async def create_plugin(
-    body: PluginConfigUpdate,
-    current_user=Depends(get_current_user),
-):
+@router.patch("/{installation_id}")
+async def update_plugin(installation_id: str, body: PluginConfigUpdate, current_user=Depends(get_current_user)):
     user_id = _get_user_id(current_user)
-
-    insert_data: dict[str, Any] = {
-        "installed_by": user_id,
-        "status": body.status or ("connected" if body.api_key else "disconnected"),
-    }
-    if body.plugin_id:
-        insert_data["plugin_id"] = body.plugin_id
-    if body.plugin_name:
-        insert_data["plugin_name"] = body.plugin_name
-    if body.category:
-        insert_data["category"] = body.category
-    if body.api_key:
-        insert_data["api_key_encrypted"] = crypto.encrypt_key(body.api_key)
-    if body.base_url:
-        insert_data["base_url"] = body.base_url
-    if body.project_selector:
-        insert_data["project_selector"] = body.project_selector
-    if body.enabled_for_projects:
-        insert_data["enabled_for_projects"] = _validate_enabled_projects(user_id, body.enabled_for_projects)
-    if body.webhook_url:
-        insert_data["webhook_url"] = body.webhook_url
-
-    try:
-        res = supabase.table("plugin_installations").insert(insert_data).execute()
-        record = res.data[0] if res.data else insert_data
-        return _format_plugin_record(record)
-    except Exception as exc:
-        logger.error("create_plugin failed: %s", exc)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to create plugin installation") from exc
+    row = await run_in_threadpool(_owned, user_id, installation_id)
+    if body.status == "disconnected":
+        update = {"status": "disconnected"}
+    else:
+        update = await _save(row, body, user_id)
+    res = await execute_async(supabase.table("plugin_installations").update(update)
+                              .eq("id", row["id"]).eq("installed_by", user_id))
+    if not res.data:
+        raise HTTPException(409, "Installation changed. Refresh and try again.")
+    return _format_plugin_record(res.data[0])
 
 
-@router.post("/test", summary="Test plugin connection server-side")
-async def test_plugin_connection(
-    body: PluginTestRequest,
-    current_user=Depends(get_current_user),
-):
-    """Verify credentials and external API accessibility for a plugin."""
-    user_id = _get_user_id(current_user)
+@router.post("")
+async def create_plugin(body: PluginConfigUpdate, current_user=Depends(get_current_user)):
+    uid = _get_user_id(current_user)
+    pid = normalize_plugin_id(body.plugin_id)
+    if not get_adapter(pid).plugin_ids:
+        raise HTTPException(400, "Unsupported integration.")
+    existing = await run_in_threadpool(_load_plugins, uid)
+    for row in existing:
+        if row["plugin_id"] == pid:
+            return row
+    insert = {"installed_by": uid, "plugin_id": pid, "plugin_name": body.plugin_name or pid,
+              "category": body.category or "deployment", "status": "disconnected"}
+    if body.api_key or body.config_data or body.base_url:
+        insert.update(await _save({}, body, uid))
+    res = await execute_async(supabase.table("plugin_installations").insert(insert))
+    if not res.data:
+        raise HTTPException(500, "Could not install the integration.")
+    return _format_plugin_record(res.data[0])
 
-    plugin_id = body.plugin_id
-    token = body.api_key or ""
-    base_url = body.base_url or ""
-    project_selector = body.project_selector or ""
-    target_row_id = None
-    stored_config: dict = {}
-    # Unsaved form values (test-before-save) merge over stored config below.
-    form_config: dict = dict(body.config_data or {})
 
-    # If an existing installation ID was provided, fetch stored credentials if not supplied
-    if body.id:
-        query = supabase.table("plugin_installations").select("*")
-        if is_valid_uuid(body.id):
-            query = query.eq("id", body.id)
-        else:
-            query = query.eq("plugin_id", body.id)
-        existing = query.eq("installed_by", user_id).limit(1).execute()
-        if existing.data:
-            rec = existing.data[0]
-            target_row_id = rec.get("id")
-            plugin_id = plugin_id or rec.get("plugin_id")
-            token = token or crypto.decrypt_key(rec.get("api_key_encrypted")) or ""
-            base_url = base_url or rec.get("base_url") or ""
-            project_selector = project_selector or rec.get("project_selector") or ""
-            stored_config = rec.get("config_data") or {}
-    elif plugin_id:
-        existing = supabase.table("plugin_installations").select("*").eq("plugin_id", plugin_id).eq("installed_by", user_id).limit(1).execute()
-        if existing.data:
-            rec = existing.data[0]
-            target_row_id = rec.get("id")
-            token = token or crypto.decrypt_key(rec.get("api_key_encrypted")) or ""
-            base_url = base_url or rec.get("base_url") or ""
-            project_selector = project_selector or rec.get("project_selector") or ""
-            stored_config = rec.get("config_data") or {}
-
-    canonical_id = normalize_plugin_id(plugin_id)
-    adapter = get_adapter(canonical_id)
-    merged_config = {**stored_config, **{k: v for k, v in form_config.items() if v not in (None, "")}}
-    ctx = PluginCtx(
-        plugin_id=canonical_id,
-        token=token,
-        base_url=base_url,
-        project_selector=project_selector,
-        config=merged_config,
-        installation_id=target_row_id,
-    )
-    try:
-        result = await adapter.test(ctx)
-        outcome: dict = {"success": result.success, "message": result.message}
-    except Exception as exc:
-        logger.warning("Plugin test crashed for %s: %s", canonical_id, exc)
-        outcome = {"success": False, "message": f"Test failed: {exc}"}
-
-    # If verification was successful and we know the DB record, persist verified state and credentials
-    if outcome.get("success") and target_row_id and is_valid_uuid(target_row_id):
-        try:
-            upd: dict[str, Any] = {
-                "status": "connected",
-                "last_sync_at": datetime.now(timezone.utc).isoformat(),
-            }
-            if body.api_key and body.api_key.strip() and "••••" not in body.api_key:
-                real_key = body.api_key.strip()
-                upd["api_key_encrypted"] = crypto.encrypt_key(real_key)
-                if len(real_key) >= 8:
-                    upd["api_key_hint"] = f"{real_key[:4]}_••••••••••••••••••••{real_key[-4:]}"
-                else:
-                    upd["api_key_hint"] = "••••••••"
-            if body.base_url:
-                upd["base_url"] = body.base_url
-            if body.project_selector:
-                upd["project_selector"] = body.project_selector
-            supabase.table("plugin_installations").update(upd).eq("id", target_row_id).execute()
-        except Exception as exc:
-            logger.warning("Failed to persist plugin config on test success: %s", exc)
-
-    return outcome
+@router.post("/test")
+async def test_plugin_connection(body: PluginTestRequest, current_user=Depends(get_current_user)):
+    uid = _get_user_id(current_user)
+    row = await run_in_threadpool(_owned, uid, body.id) if body.id else {}
+    ok, message = await _verify(_context(row, body))
+    return {"success": ok, "message": message}
 
 
 class NotifyRequest(BaseModel):
@@ -398,11 +268,11 @@ async def notify_via_plugin(
         token=crypto.decrypt_key(rec.get("api_key_encrypted")),
         base_url=rec.get("base_url") or "",
         project_selector=rec.get("project_selector") or "",
-        config=rec.get("config_data") or {},
+        config=fields.reveal(rec.get("config_data")),
         installation_id=rec.get("id"),
     )
     result = await adapter.send(ctx, body.title, body.message)
-    return {"success": result.success, "message": result.message}
+    return {"success": result.success, "message": result.message if result.success else "Delivery failed. Check destination and send permissions."}
 
 
 @router.delete("/{installation_id}", summary="Remove a plugin installation")

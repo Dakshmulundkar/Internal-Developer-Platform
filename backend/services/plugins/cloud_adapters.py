@@ -7,6 +7,7 @@ optional `namespace`.
 """
 
 import base64
+import hashlib
 import json
 import logging
 import time
@@ -179,7 +180,9 @@ class CloudWatchAdapter(RestAdapter):
 def _gcp_access_token(sa_json: str) -> str:
     """Exchange a service-account key for an OAuth access token (cached ~55 min)."""
     sa = json.loads(sa_json)
-    cache_key = sa.get("client_email", "")
+    cache_key = hashlib.sha256(sa_json.encode()).hexdigest()
+    if sa.get("token_uri", "https://oauth2.googleapis.com/token") != "https://oauth2.googleapis.com/token":
+        raise ValueError("Use the Google OAuth token endpoint.")
     cached = _gcp_token_cache.get(cache_key)
     if cached and cached[1] > time.time() + 60:
         return cached[0]
@@ -205,6 +208,8 @@ def _gcp_access_token(sa_json: str) -> str:
     )
     with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
         token = json.loads(resp.read().decode())["access_token"]
+    if len(_gcp_token_cache) >= 256:
+        _gcp_token_cache.clear()
     _gcp_token_cache[cache_key] = (token, now + 3600)
     return token
 

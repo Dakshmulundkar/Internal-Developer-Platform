@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import httpx
 
 from config import settings
+from services import render_releases as render
 from database import supabase
 from validators import is_valid_uuid
 
@@ -60,38 +61,48 @@ async def execute_rollback(project_id: str, target_deployment_id: str, user_id: 
         raise ValueError(f"Project {project_id} not found")
     project = proj_res.data
 
-    # Find or resolve deployment
-    deployment = None
-    if is_valid_uuid(target_deployment_id):
-        dep_res = supabase.table("deployments").select("*").eq("id", target_deployment_id).execute()
-        if dep_res.data:
-            deployment = dep_res.data[0]
-
-    if not deployment:
-        # Check by external_event_id or version
-        dep_res = supabase.table("deployments").select("*").eq("external_event_id", target_deployment_id).execute()
-        if dep_res.data:
-            deployment = dep_res.data[0]
-        else:
-            dep_res = supabase.table("deployments").select("*").eq("version", target_deployment_id).execute()
+    provider = project.get("provider") or ""
+    if provider == "render":
+        if project.get("owner_id") != user_id:
+            raise RollbackError("Only the project owner can restore a Render service.")
+        try:
+            deployment, token, service_id, service_name = await render.resolve(project, user_id, target_deployment_id)
+        except render.RenderError as exc:
+            raise RollbackError(str(exc)) from exc
+    else:
+        token = _resolve_provider_token(provider, user_id)
+        # Find or resolve deployment
+        deployment = None
+        if is_valid_uuid(target_deployment_id):
+            dep_res = supabase.table("deployments").select("*").eq("id", target_deployment_id).execute()
             if dep_res.data:
                 deployment = dep_res.data[0]
 
-    # If deployment is not in DB yet (e.g. selected from Vercel list directly), create record
-    if not deployment:
-        new_dep = {
-            "project_id": project_id,
-            "external_event_id": target_deployment_id,
-            "version": target_deployment_id,
-            "status": "ready",
-            "provider": project.get("provider", "vercel"),
-            "url": f"https://{project.get('vercel_project_id')}.vercel.app" if project.get("vercel_project_id") else None,
-        }
-        dep_insert = supabase.table("deployments").insert(new_dep).execute()
-        if dep_insert.data:
-            deployment = dep_insert.data[0]
-        else:
-            raise ValueError(f"Could not resolve or record deployment {target_deployment_id}")
+        if not deployment:
+            # Check by external_event_id or version
+            dep_res = supabase.table("deployments").select("*").eq("project_id", project_id).eq("external_event_id", target_deployment_id).execute()
+            if dep_res.data:
+                deployment = dep_res.data[0]
+            else:
+                dep_res = supabase.table("deployments").select("*").eq("project_id", project_id).eq("version", target_deployment_id).execute()
+                if dep_res.data:
+                    deployment = dep_res.data[0]
+
+        # If deployment is not in DB yet (e.g. selected from Vercel list directly), create record
+        if not deployment:
+            new_dep = {
+                "project_id": project_id,
+                "external_event_id": target_deployment_id,
+                "version": target_deployment_id,
+                "status": "ready",
+                "provider": project.get("provider", "vercel"),
+                "url": f"https://{project.get('vercel_project_id')}.vercel.app" if project.get("vercel_project_id") else None,
+            }
+            dep_insert = supabase.table("deployments").insert(new_dep).execute()
+            if dep_insert.data:
+                deployment = dep_insert.data[0]
+            else:
+                raise ValueError(f"Could not resolve or record deployment {target_deployment_id}")
 
     # Tenant-isolation guard: the target deployment MUST belong to the project
     # the caller is operating on. A bare id / external_event_id / version lookup
@@ -104,11 +115,12 @@ async def execute_rollback(project_id: str, target_deployment_id: str, user_id: 
     provider_deployment_id = deployment.get("external_event_id") or deployment.get("version") or target_deployment_id
     target_version = deployment.get("version") or provider_deployment_id
 
-    # Retrieve provider token (settings override, else the user's stored plugin key).
-    # No token → fail closed. A rollback that cannot reach the provider must
-    # never report success.
-    provider = project.get("provider") or ""
-    token = _resolve_provider_token(provider, user_id)
+    if deployment.get("status") not in ("ready", "rolled_back"):
+        raise RollbackError("Choose a successful deployment.")
+    if deployment.get("provider") and deployment["provider"] != provider:
+        raise RollbackError("The deployment provider does not match this project.")
+    if provider == "render":
+        target_version = f"{service_name} · {target_version}"
     if not token:
         raise RollbackError(
             f"No {provider or 'deployment provider'} API token configured. "
@@ -124,50 +136,48 @@ async def execute_rollback(project_id: str, target_deployment_id: str, user_id: 
     except RollbackError:
         raise
     except Exception as exc:
-        logger.debug("Rollback idempotency check skipped: %s", exc)
+        raise RollbackError("Could not check for another rollback. Retry shortly.") from exc
 
-    provider_api_error = None
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        try:
-            if provider == "vercel" and project.get("vercel_project_id"):
-                resp = await client.post(
-                    f"https://api.vercel.com/v9/projects/{project['vercel_project_id']}/aliases",
-                    headers={"Authorization": f"Bearer {token}"},
-                    json={"deployment": provider_deployment_id},
-                )
-                if resp.status_code >= 400:
-                    raise RollbackError(f"Vercel API error ({resp.status_code}): {resp.text[:200]}")
-            elif provider == "netlify" and project.get("netlify_site_id"):
-                resp = await client.post(
-                    f"https://api.netlify.com/api/v1/sites/{project['netlify_site_id']}/deploys/{provider_deployment_id}/restore",
-                    headers={"Authorization": f"Bearer {token}"},
-                )
-                if resp.status_code >= 400:
-                    raise RollbackError(f"Netlify API error ({resp.status_code}): {resp.text[:200]}")
-            else:
-                raise RollbackError(
-                    f"Project has no {provider or 'provider'} deployment target configured "
-                    "(vercel_project_id / netlify_site_id). Set it in project settings first."
-                )
-        except RollbackError:
-            raise
-        except Exception as exc:
-            raise RollbackError(f"Provider request failed: {exc}") from exc
-
-    initial_logs = [{"step": f"Rollback to deployment {provider_deployment_id} ({target_version}) initiated", "timestamp": datetime.now(timezone.utc).isoformat()},
-                    {"step": "Provider accepted the redirect request", "timestamp": datetime.now(timezone.utc).isoformat()}]
-
+    now = datetime.now(timezone.utc).isoformat()
+    logs = [{"step": f"Requested {target_version}", "timestamp": now}]
+    # Reserve a durable operation before issuing a provider mutation.
     op_res = supabase.table("rollback_operations").insert({
-        "project_id": project_id,
-        "target_deployment_id": real_deployment_uuid,
-        "target_version": target_version,
-        "status": "in_progress",
-        "initiated_by": user_id,
-        "audit_logs": initial_logs,
+        "project_id": project_id, "target_deployment_id": real_deployment_uuid,
+        "target_version": target_version, "status": "in_progress",
+        "initiated_by": user_id, "audit_logs": logs,
     }).execute()
-
     if not op_res.data:
-        raise RuntimeError("Failed to create rollback operation record in Supabase")
+        raise RollbackError("Could not record the rollback request.")
+    op_id = op_res.data[0]["id"]
+    try:
+        if provider == "render":
+            async with render.client(token) as client:
+                result = await render.request(client, f"services/{service_id}/rollback",
+                                              {"deployId": provider_deployment_id})
+            new_id = result.get("deploy", result).get("id")
+            if not new_id or new_id == provider_deployment_id:
+                raise RollbackError("Render did not return a new deployment ID. Check Render before retrying.")
+            logs.append({"step": f"Render accepted {service_name} ({new_id})", "service": service_id,
+                         "deploy": new_id, "timestamp": datetime.now(timezone.utc).isoformat()})
+        else:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                if provider == "vercel" and project.get("vercel_project_id"):
+                    endpoint = f"https://api.vercel.com/v1/projects/{project['vercel_project_id']}/rollback/{provider_deployment_id}"
+                elif provider == "netlify" and project.get("netlify_site_id"):
+                    endpoint = f"https://api.netlify.com/api/v1/sites/{project['netlify_site_id']}/deploys/{provider_deployment_id}/restore"
+                else:
+                    raise RollbackError("Configure the provider deployment target first.")
+                response = await client.post(endpoint, headers={"Authorization": f"Bearer {token}"})
+                if not response.is_success:
+                    raise RollbackError(f"{provider} rejected the rollback (HTTP {response.status_code}).")
+                logs.append({"step": "Provider accepted the request", "timestamp": now})
+        supabase.table("rollback_operations").update({"audit_logs": logs}).eq("id", op_id).execute()
+    except Exception as exc:
+        message = str(exc) if isinstance(exc, (RollbackError, render.RenderError)) else "Provider response unavailable. Check its dashboard before retrying."
+        logs.append({"step": message, "timestamp": datetime.now(timezone.utc).isoformat()})
+        supabase.table("rollback_operations").update({"audit_logs": logs, "status": "failed",
+            "completed_at": datetime.now(timezone.utc).isoformat()}).eq("id", op_id).execute()
+        raise RollbackError(message) from exc
 
     # Log activity feed entry for rollback initiation
     try:
@@ -193,102 +203,28 @@ async def poll_rollback_status(rollback_id: str) -> None:
     hardcoding success. If the provider state can never be confirmed, the
     operation is marked failed — never assumed successful.
     """
-    for attempt in range(10):
+    for attempt in range(120):
         await asyncio.sleep(5)
         try:
             op_res = supabase.table("rollback_operations").select("*").eq("id", rollback_id).single().execute()
             if not op_res.data:
                 break
             op = op_res.data
-            logs = op.get("audit_logs", [])
-            logs.append({"step": f"Poll attempt {attempt + 1}", "timestamp": datetime.now(timezone.utc).isoformat()})
-
-            # Try to check real provider status
-            project_id = op.get("project_id")
-            target_dep_id = op.get("target_deployment_id")
-            real_status = None
-
-            if project_id and target_dep_id:
-                try:
-                    proj_res = supabase.table("projects").select("*").eq("id", project_id).single().execute()
-                    if proj_res.data:
-                        project = proj_res.data
-                        provider = project.get("provider")
-
-                        # Get deployment to find external_event_id
-                        dep_res = supabase.table("deployments").select("external_event_id, version").eq("id", str(target_dep_id)).execute()
-                        ext_id = dep_res.data[0].get("external_event_id") if dep_res.data else None
-
-                        if provider == "vercel" and project.get("vercel_project_id"):
-                            token = getattr(settings, "VERCEL_API_TOKEN", "") or ""
-                            if not token:
-                                pi_res = supabase.table("plugin_installations").select("api_key_encrypted").eq("plugin_id", "vercel").eq("installed_by", str(project.get("owner_id") or "")).limit(1).execute()
-                                if pi_res.data:
-                                    from services.plugins import crypto as _crypto
-
-                                    token = _crypto.decrypt_key(pi_res.data[0].get("api_key_encrypted")) or ""
-                            if token and "••••" not in token:
-                                async with httpx.AsyncClient(timeout=15.0) as client:
-                                    resp = await client.get(
-                                        f"https://api.vercel.com/v13/deployments",
-                                        headers={"Authorization": f"Bearer {token}"},
-                                        params={"app": project["vercel_project_id"], "limit": 5},
-                                    )
-                                    if resp.status_code < 400:
-                                        data = resp.json()
-                                        deployments_list = data.get("deployments", [])
-                                        # Match the specific deployment (by its external id/uid/url),
-                                        # not the latest deployment, which may belong to a newer run.
-                                        deployment = next(
-                                            (d for d in deployments_list
-                                             if d.get("id") == ext_id or d.get("uid") == ext_id or d.get("url") == ext_id),
-                                            deployments_list[0] if deployments_list else None,
-                                        )
-                                        if deployment:
-                                            real_status = deployment.get("state")  # QUEUED, BUILDING, READY, ERROR, CANCELED
-                                            logs.append({"step": f"Vercel reports deployment state: {real_status}", "timestamp": datetime.now(timezone.utc).isoformat()})
-
-                        elif provider == "netlify" and project.get("netlify_site_id"):
-                            token = getattr(settings, "NETLIFY_API_TOKEN", "") or ""
-                            if not token:
-                                pi_res = supabase.table("plugin_installations").select("api_key_encrypted").eq("plugin_id", "netlify").eq("installed_by", str(project.get("owner_id") or "")).limit(1).execute()
-                                if pi_res.data:
-                                    from services.plugins import crypto as _crypto
-
-                                    token = _crypto.decrypt_key(pi_res.data[0].get("api_key_encrypted")) or ""
-                            if token and "••••" not in token:
-                                async with httpx.AsyncClient(timeout=15.0) as client:
-                                    resp = await client.get(
-                                        f"https://api.netlify.com/api/v1/sites/{project['netlify_site_id']}/deploys",
-                                        headers={"Authorization": f"Bearer {token}"},
-                                    )
-                                    if resp.status_code < 400:
-                                        data = resp.json()
-                                        if data:
-                                            deploy = next(
-                                                (d for d in data if d.get("id") == ext_id),
-                                                data[0],
-                                            )
-                                            real_status = deploy.get("state")  # prepared, building, ready, error
-                                            logs.append({"step": f"Netlify reports deployment state: {real_status}", "timestamp": datetime.now(timezone.utc).isoformat()})
-                except Exception as exc:
-                    logs.append({"step": f"Provider status check failed: {exc}", "timestamp": datetime.now(timezone.utc).isoformat()})
-
-            # Determine final status
-            new_status = "in_progress"
-            if real_status:
-                # Map provider statuses to our statuses
-                if real_status in ("READY", "ready"):
-                    new_status = "success"
-                elif real_status in ("ERROR", "CANCELED", "error", "canceled"):
-                    new_status = "failed"
-                elif real_status in ("QUEUED", "BUILDING", "prepared", "building"):
-                    new_status = "in_progress"
-            elif attempt >= 4:
-                # Provider state never confirmed — mark failed, never assume success.
-                # A rollback that cannot be verified must not report success.
+            if op["status"] not in ("queued", "in_progress"):
+                break
+            logs = op.get("audit_logs") or []
+            try:
+                new_status = await provider_state(op)
+            except Exception:
+                new_status = "in_progress"
+            if new_status == "in_progress" and attempt < 119:
+                continue
+            if new_status == "in_progress":
                 new_status = "failed"
-                logs.append({"step": "Provider state could not be confirmed after 20s — marking failed. Check the provider dashboard.", "timestamp": datetime.now(timezone.utc).isoformat()})
+                step = "Could not confirm completion. Check the provider dashboard before retrying."
+            else:
+                step = "Provider confirmed the release is live." if new_status == "success" else "Provider reported a failed deployment."
+            logs.append({"step": step, "timestamp": datetime.now(timezone.utc).isoformat()})
 
             update_data: dict = {"status": new_status, "audit_logs": logs}
             if new_status in ("success", "failed"):
@@ -343,3 +279,36 @@ async def poll_rollback_status(rollback_id: str) -> None:
         except Exception as exc:
             logger.error("poll_rollback_status error: %s", exc)
             break
+
+
+async def provider_state(op):
+    project = supabase.table("projects").select("*").eq("id", op["project_id"]).single().execute().data
+    provider = project["provider"]
+    if provider == "render":
+        meta = next((entry for entry in op["audit_logs"] if entry.get("service") and entry.get("deploy")), None)
+        if not meta:
+            return "in_progress"
+        key, _ = await render.installation(project["id"], op["initiated_by"])
+        async with render.client(key) as client:
+            data = await render.request(client, f"services/{meta['service']}/deploys/{meta['deploy']}")
+        if data.get("id") == meta["deploy"]:
+            if data.get("status") == "live":
+                return "success"
+            if data.get("status") in ("build_failed", "update_failed", "pre_deploy_failed", "canceled", "deactivated"):
+                return "failed"
+        return "in_progress"
+    dep = supabase.table("deployments").select("*").eq("id", op["target_deployment_id"]).single().execute().data
+    expected = dep.get("external_event_id") or dep.get("version")
+    token = _resolve_provider_token(provider, op["initiated_by"])
+    if not token or not expected:
+        return "in_progress"
+    async with httpx.AsyncClient(timeout=12, headers={"Authorization": f"Bearer {token}"}) as client:
+        if provider == "vercel":
+            response = await client.get(f"https://api.vercel.com/v9/projects/{project['vercel_project_id']}")
+            active = ((response.raise_for_status().json().get("targets") or {}).get("production") or {})
+        elif provider == "netlify":
+            response = await client.get(f"https://api.netlify.com/api/v1/sites/{project['netlify_site_id']}")
+            active = response.raise_for_status().json().get("published_deploy") or {}
+        else:
+            return "in_progress"
+    return "success" if expected in (active.get("id"), active.get("uid")) else "in_progress"

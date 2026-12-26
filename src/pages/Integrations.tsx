@@ -1,7 +1,6 @@
 import { PluginIcon } from '../components/PluginIcon';
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
-import { isApiAvailable, api } from '../services/api';
 import { pluginDefinitions } from '../data/seedData';
 import {
   Puzzle, Search, AlertCircle, RefreshCw,
@@ -40,12 +39,7 @@ export const Integrations: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<PluginCategory | 'all'>('all');
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [installingId, setInstallingId] = useState<string | null>(null);
-  const installTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Cleanup install simulation timer on unmount
-  useEffect(() => {
-    return () => { if (installTimerRef.current) clearTimeout(installTimerRef.current); };
-  }, []);
+  const [installError, setInstallError] = useState('');
 
   // Role-based enforcement — find the current user's role in the active project
   const userProjectRole = teamMembers.find(
@@ -53,15 +47,18 @@ export const Integrations: React.FC = () => {
   )?.role ?? 'admin';
   const isAdmin = userProjectRole === 'admin';
 
-  const handleInstall = (pluginId: string) => {
+  const handleInstall = async (pluginId: string) => {
+    if (installingId) return;
     setInstallingId(pluginId);
-    if (installTimerRef.current) clearTimeout(installTimerRef.current);
-    installTimerRef.current = setTimeout(() => {
-      installPlugin(pluginId);
-      if (isApiAvailable()) { api.monitoring.sync().catch(() => {}); }
+    setInstallError('');
+    try {
+      const id = await installPlugin(pluginId);
+      if (id) navigateTo('plugin-config', { pluginId: id });
+    } catch (error) {
+      setInstallError(error instanceof Error ? error.message : 'Installation failed. Please retry.');
+    } finally {
       setInstallingId(null);
-      installTimerRef.current = null;
-    }, 1200);
+    }
   };
 
   const handleRemove = (installationId: string) => {
@@ -114,6 +111,7 @@ export const Integrations: React.FC = () => {
         </div>
       </div>
 
+      {installError && <p role="alert" className="text-sm text-red-400">{installError}</p>}
       {/* Tabs + search + category filters */}
       <div className="plugin-filters">
         <div className="portal-segments">
@@ -259,11 +257,11 @@ export const Integrations: React.FC = () => {
                   ) : (
                     <button
                       onClick={() => handleInstall(def.id)}
-                      disabled={isInstalling}
+                      disabled={!!installingId}
                       className="flex items-center gap-1.5 text-xs font-medium portal-primary disabled:opacity-60 px-3 py-1.5 rounded-lg transition-all"
                     >
                       {isInstalling ? <RefreshCw size={12} className="animate-spin" /> : <Plus size={12} />}
-                      {isInstalling ? 'Installing...' : 'Install Plugin'}
+                      {isInstalling ? 'Opening…' : 'Connect'}
                     </button>
                   )}
                 </div>

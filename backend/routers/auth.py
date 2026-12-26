@@ -20,6 +20,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, s
 from fastapi.responses import RedirectResponse
 
 from config import settings
+from services.plugins.fields import encrypt
 from database import get_auth_client, supabase
 from dependencies import get_current_user
 from models.user import GithubLoginRequest, LoginRequest, RefreshRequest, RegisterRequest, UserResponse
@@ -341,7 +342,7 @@ async def github_oauth_callback(
                 "plugin_name": "GitHub",
                 "category": "source_control",
                 "status": "connected",
-                "api_key_encrypted": token,
+                "api_key_encrypted": encrypt(token),
                 "project_selector": username,
                 "config_data": {"username": username, "avatar_url": av_url},
                 "last_sync_at": "now()",
@@ -536,7 +537,7 @@ async def github_setup(body: GithubLoginRequest, current_user=Depends(get_curren
             "plugin_name": "GitHub",
             "category": "source_control",
             "status": "connected",
-            "api_key_encrypted": body.token,  # stored server-side only
+            "api_key_encrypted": encrypt(body.token),
             "project_selector": github_username,
             "config_data": {
                 "username": github_username,

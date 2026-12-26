@@ -232,6 +232,8 @@ export interface PluginDefinition {
 }
 
 export interface PluginInstallation {
+  configuredSecrets?: string[];
+  oauthAvailable?: boolean;
   id: string;
   pluginId: string;
   pluginName: string;

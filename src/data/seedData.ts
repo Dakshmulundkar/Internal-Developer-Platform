@@ -700,7 +700,7 @@ export const pluginDefinitions: PluginDefinition[] = [
     iconColor: 'text-blue-400',
     iconLabel: 'BB',
     configFields: [
-      { key: 'username', label: 'Bitbucket Username', placeholder: 'e.g. devcorp-bot', help: 'App password goes in the API key box above.' },
+      { key: 'username', label: 'Atlassian account email', placeholder: 'name@example.com', help: 'Required for an Atlassian API token.' },
     ],
   },
   {
@@ -1231,7 +1231,7 @@ export const pluginDefinitions: PluginDefinition[] = [
     iconColor: 'text-indigo-400',
     iconLabel: 'DC',
     configFields: [
-      { key: 'webhook_url', label: 'Channel Webhook URL', placeholder: 'https://discord.com/api/webhooks/…', help: 'Server Settings → Integrations → Webhooks. No test message is ever sent.' },
+      { key: 'webhook_url', label: 'Channel Webhook URL', secret: true, placeholder: 'https://discord.com/api/webhooks/…', help: 'Server Settings → Integrations → Webhooks. No test message is ever sent.' },
     ],
   },
   {
