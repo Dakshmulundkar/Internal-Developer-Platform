@@ -73,7 +73,9 @@ export const ProjectDetails: React.FC = () => {
   const renderProject = project.provider === 'render';
   const renderLinks = projectDeploys.filter(d => d.provider === 'render' && d.status === 'ready'
     && /^https:\/\/[a-z0-9-]+\.onrender\.com(?:\/health)?\/?$/i.test(d.url ?? ''));
-  const webUrl = renderLinks.find(d => !d.url?.includes('/health'))?.url;
+  // A synced API release carries its service root, just like a static site.
+  const webUrl = renderLinks.find(d => d.version?.startsWith('Web · ') && !d.url?.includes('/health'))?.url
+    ?? renderLinks.find(d => !d.version?.startsWith('API · ') && !d.url?.includes('/health'))?.url;
   const apiHealth = renderLinks.find(d => d.url?.includes('/health'))?.url;
   const projectIncidents = incidents.filter((i: any) => i.projectId === project.id);
   const projectAlerts = monitoringAlerts.filter((a: any) => a.projectId === project.id);
