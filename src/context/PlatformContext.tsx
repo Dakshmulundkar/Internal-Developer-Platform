@@ -12,6 +12,25 @@ import {
   aiExplanations, pluginDefinitions
 } from '../data/seedData';
 import { avatarDataUri } from '../lib/avatar';
+import { reconcileAlerts } from '../lib/monitoringAlerts';
+
+const mapRemoteAlert = (r: Record<string, unknown>): MonitoringAlert => ({
+  id: r.id as string,
+  source: ((r.source as string) || 'grafana') as MonitoringAlert['source'],
+  title: (r.title as string) || 'Alert',
+  description: (r.description as string) || '',
+  severity: ((r.severity as string) || 'medium') as MonitoringAlert['severity'],
+  status: ((r.status as string) || 'firing') as MonitoringAlert['status'],
+  projectId: (r.project_id || r.projectId) as string | undefined,
+  projectName: (r.project_name || r.projectName) as string | undefined,
+  deploymentId: (r.deployment_id || r.deploymentId) as string | undefined,
+  incidentId: (r.incident_id || r.incidentId) as string | undefined,
+  labels: r.labels as Record<string, string> | undefined,
+  value: r.value as string | undefined,
+  threshold: r.threshold as string | undefined,
+  firedAt: ((r.fired_at || r.firedAt) as string) || new Date().toISOString(),
+  resolvedAt: (r.resolved_at || r.resolvedAt) as string | undefined,
+});
 
 function storageGet(key: string): string | null {
   try {
@@ -76,6 +95,7 @@ interface PlatformContextProps {
   auditLogs: AuditLog[];
   pluginInstallations: PluginInstallation[];
   monitoringAlerts: MonitoringAlert[];
+  refreshMonitoringAlerts: (fresh?: boolean) => Promise<void>;
   sentryIssues: SentryIssue[];
   currentPage: PageType;
   activeProjectId: string | null;
@@ -228,6 +248,13 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const saved = storageGet('idp_alerts');
     return saved ? JSON.parse(saved) : [];
   });
+
+  const visibleAlerts = React.useMemo(() => {
+    const names = new Map(projects.map(p => [p.id, p.name]));
+    return reconcileAlerts(monitoringAlerts, incidents).map(alert => ({
+      ...alert, projectName: names.get(alert.projectId || '') || alert.projectName || '',
+    }));
+  }, [monitoringAlerts, incidents, projects]);
 
   const [sentryIssues] = useState<SentryIssue[]>(() => []);
 
@@ -542,22 +569,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     feedback: [],
   });
 
-  const mapRemoteAlert = (r: Record<string, unknown>): MonitoringAlert => ({
-    id: r.id as string,
-    source: ((r.source as string) || 'grafana') as MonitoringAlert['source'],
-    title: (r.title as string) || 'Alert',
-    description: (r.description as string) || '',
-    severity: ((r.severity as string) || 'medium') as MonitoringAlert['severity'],
-    status: ((r.status as string) || 'firing') as MonitoringAlert['status'],
-    projectId: r.project_id as string | undefined,
-    deploymentId: r.deployment_id as string | undefined,
-    incidentId: r.incident_id as string | undefined,
-    labels: r.labels as Record<string, string> | undefined,
-    value: r.value as string | undefined,
-    threshold: r.threshold as string | undefined,
-    firedAt: (r.fired_at as string) || new Date().toISOString(),
-    resolvedAt: r.resolved_at as string | undefined,
-  });
 
   const mapRemotePlugin = (r: Record<string, unknown>): PluginInstallation => {
     const cfg = (r.config_data as Record<string, unknown>) || {};
@@ -635,6 +646,16 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, [user, pluginInstallations]);
 
+  const alertsVersion = useRef(0);
+  const refreshMonitoringAlerts = React.useCallback(async (fresh = true) => {
+    if (!isApiAvailable() || !user?.id) return;
+    const version = ++alertsVersion.current;
+    const rows = await api.monitoring.getAlerts(fresh);
+    if (currentUserId.current === user.id && version === alertsVersion.current && Array.isArray(rows)) {
+      setMonitoringAlerts((rows as Record<string, unknown>[]).map(mapRemoteAlert));
+    }
+  }, [user?.id]);
+
   const refreshVersion = useRef(0);
   useEffect(() => {
     currentUserId.current = user?.id;
@@ -644,6 +665,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const refreshData = async (fresh = true) => {
     if (!isApiAvailable() || !user) return;
     const version = ++refreshVersion.current;
+    const alertVersion = ++alertsVersion.current;
     const current = () => currentUserId.current === user.id && version === refreshVersion.current;
     // A slow plugin provider shouldn't delay every other panel.
     const dashboard = api.dashboard.load(fresh);
@@ -686,10 +708,9 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       if (remoteNotifications) setNotifications((remoteNotifications as Record<string, unknown>[]).map(mapRemoteNotification));
-      if (remoteAlerts) setMonitoringAlerts((remoteAlerts as Record<string, unknown>[]).map(r => ({
-        ...mapRemoteAlert(r),
-        projectName: projectMap.get(r.project_id as string) || (r.project_name as string) || '',
-      })));
+      if (remoteAlerts && alertVersion === alertsVersion.current) {
+        setMonitoringAlerts((remoteAlerts as Record<string, unknown>[]).map(mapRemoteAlert));
+      }
       if (remoteAudit) setAuditLogs((remoteAudit as Record<string, unknown>[]).map(mapRemoteAuditLog));
       if (remoteTeam) setTeamMembers((remoteTeam as Record<string, unknown>[]).map(mapRemoteTeamMember));
     } catch (err) {
@@ -2177,7 +2198,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       notifications,
       auditLogs,
       pluginInstallations,
-      monitoringAlerts,
+      monitoringAlerts: visibleAlerts,
+      refreshMonitoringAlerts,
       sentryIssues,
       currentPage,
       activeProjectId,

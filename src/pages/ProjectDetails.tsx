@@ -1,4 +1,5 @@
 import { SourceIcon } from '../components/PluginIcon';
+import { alertStatusLabel } from '../lib/monitoringAlerts';
 import { SiGithub, SiSentry } from 'react-icons/si';
 import React, { useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
@@ -320,7 +321,7 @@ export const ProjectDetails: React.FC = () => {
       {activeTab === 'monitoring' && (
         <div className="portal-panel p-5">
           <div className="flex justify-between items-center mb-4">
-            <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">Active Alerts</h4>
+            <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">Alerts</h4>
             <div className="flex items-center gap-3">
               <span className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
                 projectAlerts.filter((a: any) => a.status === 'firing').length > 0
@@ -355,7 +356,7 @@ export const ProjectDetails: React.FC = () => {
                       }`}>{alert.severity}</span>
                       <span className={`text-[9px] font-mono font-semibold uppercase px-1.5 py-0.5 rounded border ${
                         alert.status === 'firing' ? 'bg-red-500/10 text-red-400 border-red-500/20' : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                      }`}>{alert.status}</span>
+                      }`}>{alertStatusLabel(alert.status)}</span>
                     </div>
                     <p className="text-xs text-zinc-300 font-medium">{alert.title}</p>
                     {alert.value && <p className="text-[10px] text-zinc-500 font-mono mt-0.5">{alert.value}{alert.threshold ? ` · threshold ${alert.threshold}` : ''}</p>}

@@ -1,4 +1,5 @@
 import { SourceIcon } from '../components/PluginIcon';
+import { alertStatusLabel } from '../lib/monitoringAlerts';
 import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { isApiAvailable, api } from '../services/api';
@@ -38,7 +39,7 @@ const sentryLevelColor = (level: string) => {
 };
 
 export const Monitoring: React.FC = () => {
-  const { monitoringAlerts: contextAlerts, navigateTo, projects, pluginInstallations, refreshData: refreshPlatformData } = usePlatform();
+  const { monitoringAlerts, refreshMonitoringAlerts, navigateTo, projects, pluginInstallations, refreshData: refreshPlatformData } = usePlatform();
   const [showProbes, setShowProbes] = useState(false);
   const [tab, setTab] = useState<'alerts' | 'sentry'>('alerts');
   const [search, setSearch] = useState('');
@@ -52,7 +53,6 @@ export const Monitoring: React.FC = () => {
   const [testMessage, setTestMessage] = useState<string | null>(null);
   const [testMessageType, setTestMessageType] = useState<'success' | 'error' | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [liveAlerts, setLiveAlerts] = useState<typeof contextAlerts | null>(null);
   const [liveSentryIssues, setLiveSentryIssues] = useState<SentryIssue[] | null>(null);
   const [sentryLoading, setSentryLoading] = useState(false);
 
@@ -79,42 +79,23 @@ export const Monitoring: React.FC = () => {
     }
   }, [projects, targetProjectId]);
 
-  const refreshAlerts = async (fresh = true) => {
-    if (!isApiAvailable()) return;
+  const refreshAlerts = React.useCallback(async (fresh = true) => {
     setIsRefreshing(true);
     try {
-      const data = await api.monitoring.getAlerts(fresh);
-      if (Array.isArray(data)) {
-        const mapped = data.map((r: Record<string, unknown>) => ({
-          id: r.id,
-          projectId: (r.project_id || r.projectId || '') as string,
-          projectName: (r.project_name || r.projectName || '') as string,
-          title: (r.title || 'System Alert') as string,
-          description: (r.description || '') as string,
-          severity: ((r.severity || 'medium') as AlertSeverity),
-          status: ((r.status || 'firing') as AlertStatus),
-          source: ((r.source || 'grafana') as AlertSource),
-          firedAt: (r.fired_at || r.firedAt || new Date().toISOString()) as string,
-          resolvedAt: (r.resolved_at || r.resolvedAt) as string | undefined,
-          metricName: (r.metric_name || r.metricName) as string | undefined,
-          metricValue: (r.metric_value || r.metricValue) as string | undefined,
-          dashboardUrl: (r.dashboard_url || r.dashboardUrl) as string | undefined,
-        }));
-        setLiveAlerts(mapped as typeof contextAlerts);
-      }
+      await refreshMonitoringAlerts(fresh);
     } catch (err) {
       console.warn('[monitoring] refreshAlerts error:', err);
     } finally {
       setIsRefreshing(false);
     }
-  };
+  }, [refreshMonitoringAlerts]);
 
   useEffect(() => {
     if (!isApiAvailable()) return;
     void refreshAlerts(false);
     const timer = setInterval(() => void refreshAlerts(), 6000);
     return () => clearInterval(timer);
-  }, []);
+  }, [refreshAlerts]);
 
   const handleRunTest = async (testType: string) => {
     const targetId = targetProjectId || projects[0]?.id;
@@ -154,13 +135,6 @@ export const Monitoring: React.FC = () => {
     }
   };
 
-  const monitoringAlerts = React.useMemo(() => {
-    if (!liveAlerts) return contextAlerts;
-    const names = new Map(projects.map(project => [project.id, project.name]));
-    return liveAlerts.map(alert => alert.projectName ? alert : {
-      ...alert, projectName: names.get(alert.projectId) || '',
-    });
-  }, [liveAlerts, contextAlerts, projects]);
 
   // Live Sentry issues from connected Sentry installations (empty until
   // fetched; the tab's empty state covers the no-plugin case honestly).
@@ -216,7 +190,7 @@ export const Monitoring: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="portal-segments" role="group" aria-label="Monitoring source">
-          <button onClick={() => setTab('alerts')} aria-pressed={tab === 'alerts'}>Alerts ({monitoringAlerts.length})</button>
+          <button onClick={() => setTab('alerts')} aria-pressed={tab === 'alerts'}>Alerts</button>
           <button onClick={() => setTab('sentry')} aria-pressed={tab === 'sentry'}>Sentry issues ({sentryIssues.length})</button>
         </div>
         <button className="portal-secondary" aria-expanded={showProbes} aria-controls="probe-tools" onClick={() => setShowProbes(v => !v)}>
@@ -407,7 +381,7 @@ export const Monitoring: React.FC = () => {
                 className="bg-black/30 border border-white/[0.06] text-zinc-300 focus:outline-none focus:border-white/20 rounded-md p-2 text-xs">
                 <option value="all">All States</option>
                 <option value="firing">Firing</option>
-                <option value="resolved">Resolved</option>
+                <option value="resolved">Fixed</option>
                 <option value="pending">Pending</option>
               </select>
               <select value={projectFilter} onChange={e => setProjectFilter(e.target.value)}
@@ -440,7 +414,7 @@ export const Monitoring: React.FC = () => {
                               {alert.severity}
                             </span>
                             <span className={`text-[9px] font-semibold font-mono px-1.5 py-0.5 rounded border uppercase ${statusColor(alert.status)}`}>
-                              {alert.status}
+                              {alertStatusLabel(alert.status)}
                             </span>
                           </div>
                           <p className="text-xs font-semibold text-white">{alert.title}</p>
@@ -481,7 +455,7 @@ export const Monitoring: React.FC = () => {
                   <div className="flex items-center gap-2 flex-wrap mb-2">
                     <SourceIcon source={activeDetail.source} size={16} />
                     <span className={`text-[9px] font-semibold font-mono px-1.5 py-0.5 rounded border uppercase ${severityColor(activeDetail.severity)}`}>{activeDetail.severity}</span>
-                    <span className={`text-[9px] font-semibold font-mono px-1.5 py-0.5 rounded border uppercase ${statusColor(activeDetail.status)}`}>{activeDetail.status}</span>
+                    <span className={`text-[9px] font-semibold font-mono px-1.5 py-0.5 rounded border uppercase ${statusColor(activeDetail.status)}`}>{alertStatusLabel(activeDetail.status)}</span>
                   </div>
                   <h4 className="text-xs font-semibold text-white">{activeDetail.title}</h4>
                 </div>
@@ -513,7 +487,7 @@ export const Monitoring: React.FC = () => {
                   </div>
                   {activeDetail.resolvedAt && (
                     <div className="flex justify-between">
-                      <span className="text-zinc-500">Resolved</span>
+                      <span className="text-zinc-500">Fixed at</span>
                       <span className="text-emerald-400 font-mono">{new Date(activeDetail.resolvedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
                     </div>
                   )}
