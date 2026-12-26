@@ -3,7 +3,31 @@ import react from '@vitejs/plugin-react'
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), {
+    name: 'preload-signed-in-workspace',
+    apply: 'build',
+    transformIndexHtml(_, { bundle }) {
+      // Start the workspace and chart downloads while React is still loading.
+      const paths = Object.values(bundle ?? {}).flatMap(chunk =>
+        chunk.type === 'chunk' && ['WorkspacePages', 'vendor-recharts'].includes(chunk.name)
+          ? ['/' + chunk.fileName] : [])
+      return [{
+        tag: 'script',
+        injectTo: 'head-prepend',
+        children: `try {
+          if (localStorage.getItem('idp_jwt') && !location.pathname.startsWith('/share/') && !location.hash.startsWith('#/share/')) {
+            for (const href of ${JSON.stringify(paths)}) {
+              const link = document.createElement('link')
+              link.rel = 'modulepreload'
+              link.crossOrigin = ''
+              link.href = href
+              document.head.appendChild(link)
+            }
+          }
+        } catch {}`,
+      }]
+    },
+  }],
   build: {
     // Increase the warning threshold slightly — our chunks are well-split
     chunkSizeWarningLimit: 600,

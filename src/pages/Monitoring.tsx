@@ -164,8 +164,16 @@ export const Monitoring: React.FC = () => {
 
   // Live Sentry issues from connected Sentry installations (empty until
   // fetched; the tab's empty state covers the no-plugin case honestly).
+  const checkSentry = !pluginInstallations.length || pluginInstallations.some(
+    p => p.status === 'connected' && /sentry/i.test(p.pluginId + ' ' + p.pluginName)
+  );
   useEffect(() => {
     if (!isApiAvailable()) return;
+    if (!checkSentry) {
+      setLiveSentryIssues(null);
+      setSentryLoading(false);
+      return;
+    }
     let cancelled = false;
     setSentryLoading(true);
     api.monitoring.sentryIssues()
@@ -188,7 +196,7 @@ export const Monitoring: React.FC = () => {
       .catch(() => { /* empty state covers failure */ })
       .finally(() => { if (!cancelled) setSentryLoading(false); });
     return () => { cancelled = true; };
-  }, []);
+  }, [checkSentry]);
 
   const sentryIssues: SentryIssue[] = liveSentryIssues ?? [];
 

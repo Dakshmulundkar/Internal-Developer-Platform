@@ -63,6 +63,9 @@ export const Settings: React.FC = () => {
       (async () => {
         try {
           const { api } = await import('../services/api');
+          void api.settings.getSecurity()
+            .then(sec => { if (sec) setSecConfig(sec); })
+            .catch(err => console.warn('[Settings] Failed to load security config:', err));
           const prefs = await api.settings.getNotifications();
           if (prefs) {
             setNotifyIncidents(Boolean(prefs.incident_created ?? true));
@@ -70,12 +73,6 @@ export const Settings: React.FC = () => {
             setNotifyBuilds(Boolean(prefs.deployment_failed ?? true));
             setNotifyAlerts(Boolean(prefs.daily_digest ?? false));
             setNotifyPlugins(Boolean(prefs.mention_received ?? true));
-          }
-          try {
-            const sec = await api.settings.getSecurity();
-            if (sec) setSecConfig(sec);
-          } catch (secErr) {
-            console.warn('[Settings] Failed to load security config:', secErr);
           }
         } catch (err) {
           console.warn('[Settings] Failed to load notification prefs:', err);

@@ -392,14 +392,17 @@ async def get_history(incident_id: str, limit: int = HISTORY_TURNS) -> list:
             .order("created_at", desc=False)
             .limit(limit)
         )
-        turns = []
-        for row in res.data or []:
-            if row.get("role") in ("user", "assistant") and row.get("content"):
-                turns.append({"role": row["role"], "content": str(row["content"])[:HISTORY_CHARS]})
-        return turns[-limit:]
+        return format_turns(res.data or [], limit)
     except Exception as exc:
         logger.debug("ai_service.get_history skipped: %s", exc)
         return []
+
+
+def format_turns(rows, limit: int) -> list:
+    return [
+        {"role": row["role"], "content": str(row["content"])[:HISTORY_CHARS]}
+        for row in rows if row.get("role") in ("user", "assistant") and row.get("content")
+    ][-limit:]
 
 
 async def save_turn(incident_id: str, role: str, content: str) -> None:

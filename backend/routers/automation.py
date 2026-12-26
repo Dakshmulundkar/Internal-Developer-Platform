@@ -5,6 +5,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from database import supabase
+from workspace_reads import read_workspace
 from dependencies import get_current_user, get_user_project_ids
 from pydantic import BaseModel, Field
 
@@ -104,6 +105,9 @@ def delete_rule(rule_id: str, current_user=Depends(get_current_user)):
 def list_executions(limit: int = Query(50, ge=1, le=200), current_user=Depends(get_current_user)):
     """List recent executions for the user's rules."""
     user_id = str(current_user.id)
+    executions = read_workspace("rules", user_id, requested=limit)
+    if executions is not None:
+        return executions["items"]
     rule_ids = [
         r["id"]
         for r in (supabase.table("automation_rules").select("id").eq("owner_id", user_id).execute().data or [])

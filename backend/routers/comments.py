@@ -11,6 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from database import execute_async, supabase
+from workspace_reads import read_workspace
 from dependencies import get_current_user, get_user_project_ids
 from pydantic import BaseModel
 
@@ -95,6 +96,11 @@ def list_comments(
     current_user=Depends(get_current_user),
 ):
     """List comments for an entity."""
+    if entity_type == "deployment":
+        feed = read_workspace("deployment", str(current_user.id), target=entity_id,
+                              part="comments", requested=1000, skip_rows=0)
+        if feed is not None:
+            return feed["items"]
     table, fkey_col = _table_for(entity_type, entity_id, str(current_user.id))
     res = supabase.table(table).select("*").eq(fkey_col, entity_id).order("created_at", desc=True).execute()
     return res.data or []

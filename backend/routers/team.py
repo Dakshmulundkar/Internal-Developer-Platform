@@ -442,45 +442,31 @@ async def decline_team_invite(member_id: str, token: str = Query(...), current_u
 
 
 @router.get("/invites/pending")
-def get_pending_invites(current_user=Depends(get_current_user)):
-    """Return all pending invites for the authenticated user's email."""
-    user_email = getattr(current_user, "email", "")
-    user_id = str(current_user.id)
+async def get_pending_invites(current_user=Depends(get_current_user)):
+    """Load invites sent to the verified email and the user ID concurrently."""
+    from database import execute_async
 
-    # Match by email (catches invites sent before account existed) OR user_id
-    try:
-        res = (
-            supabase.table("team_members")
-            .select("*, projects(name)")
-            .eq("status", "invited")
-            .eq("email", user_email)
-            .execute()
-        )
-    except Exception:
-        # Fallback: match by user_id
-        res = (
-            supabase.table("team_members")
-            .select("*, projects(name)")
-            .eq("status", "invited")
-            .eq("user_id", user_id)
-            .execute()
-        )
+    email = getattr(current_user, "email", "")
 
-    rows = res.data or []
-    # Also catch rows matched by user_id that have a different email
-    try:
-        by_uid = (
-            supabase.table("team_members")
-            .select("*, projects(name)")
-            .eq("status", "invited")
-            .eq("user_id", user_id)
-            .execute()
+    async def lookup(column, value):
+        if not value:
+            return []
+        response = await execute_async(
+            supabase.table("team_members").select("*, projects(name)")
+            .eq("status", "invited").eq(column, value)
         )
-        for r in (by_uid.data or []):
-            if not any(x["id"] == r["id"] for x in rows):
-                rows.append(r)
-    except Exception:
-        pass
+        return response.data or []
+
+    by_email, by_uid = await asyncio.gather(
+        lookup("email", email), lookup("user_id", str(current_user.id)),
+        return_exceptions=True,
+    )
+    if isinstance(by_uid, Exception) and (not email or isinstance(by_email, Exception)):
+        raise by_uid
+    rows = [] if isinstance(by_email, Exception) else by_email
+    if not isinstance(by_uid, Exception):
+        seen = {row["id"] for row in rows}
+        rows.extend(row for row in by_uid if row["id"] not in seen)
 
     # Flatten projects(name) join
     for row in rows:

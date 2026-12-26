@@ -5,6 +5,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from database import supabase
+from workspace_reads import read_workspace
 from dependencies import get_current_user, get_user_project_ids
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,11 @@ def get_activity(
     current_user=Depends(get_current_user),
 ):
     """Return a paginated activity feed for an entity."""
+    if entity_type == "deployment":
+        feed = read_workspace("deployment", str(current_user.id), target=entity_id,
+                              part="activity", requested=limit, skip_rows=offset)
+        if feed is not None:
+            return feed["items"]
     _assert_owns(entity_type, entity_id, str(current_user.id))
 
     res = (

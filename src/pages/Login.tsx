@@ -18,7 +18,7 @@ export const Login: React.FC = () => {
   const [githubLoading, setGithubLoading] = useState(false);
   const [chatgptLoading, setChatgptLoading] = useState(false);
   const [chatgptAvailable, setChatgptAvailable] = useState(false);
-  // Show "Continue with ChatGPT" only when the local backend exposes it.
+  // Only the development backend can currently complete a ChatGPT callback.
   useEffect(() => {
     if (!import.meta.env.DEV || !isApiAvailable()) return;
     let cancelled = false;
@@ -197,10 +197,13 @@ export const Login: React.FC = () => {
           <button className="provider-button" onClick={handleGithubLogin} disabled={loading}>
             <SiGithub aria-hidden="true" size={20} /> Continue with GitHub
           </button>
-          {chatgptAvailable && (
-            <button className="provider-button" data-oai-siwc-button="" onClick={handleChatGPTLogin} disabled={loading}>
-              <SiOpenai aria-hidden="true" size={21} /> Continue with ChatGPT
-            </button>
+          <button type="button" className="provider-button" data-oai-siwc-button=""
+            onClick={handleChatGPTLogin} disabled={loading || !chatgptAvailable}
+            aria-describedby={chatgptAvailable ? undefined : 'chatgpt-info'}>
+            <SiOpenai aria-hidden="true" size={20} /> Continue with ChatGPT
+          </button>
+          {!chatgptAvailable && (
+            <p id="chatgpt-info">ChatGPT sign-in is unavailable on this site. Use GitHub or email.</p>
           )}
 
           <div className="auth-divider">or continue with email</div>

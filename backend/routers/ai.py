@@ -9,6 +9,7 @@ from dependencies import get_current_user, get_user_project_ids
 from models.ai import AnalysisResponse, AnalyzeRequest
 from services import ai_service
 from database import execute_async, supabase
+from workspace_reads import read_workspace
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -80,5 +81,8 @@ async def get_analysis(incident_id: str, current_user=Depends(get_current_user))
 @router.get("/chat/{incident_id}", summary="Conversation history for an incident")
 async def get_chat_history(incident_id: str, current_user=Depends(get_current_user)):
     """Return persisted chat turns (oldest first) so the UI can restore context."""
+    history = await run_in_threadpool(read_workspace, "history", str(current_user.id), target=incident_id)
+    if history is not None:
+        return {"turns": ai_service.format_turns(history["items"], 50)}
     await _assert_incident_access(incident_id, str(current_user.id))
     return {"turns": await ai_service.get_history(incident_id, limit=50)}

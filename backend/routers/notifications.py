@@ -25,7 +25,10 @@ def list_notifications(
         .order("created_at", desc=True)
     )
     res = paginate(query, limit, offset).execute()
-    rows = res.data or []
+    return flatten_notifications(res.data or [])
+
+
+def flatten_notifications(rows):
     # Flatten the JSONB `data` payload into top-level fields (team_member_id,
     # project_id, project_name, invite_token, …) so the frontend can render
     # invite actions (Accept/Decline needs the token) without knowing the exact

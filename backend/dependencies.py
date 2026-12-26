@@ -138,6 +138,21 @@ def get_user_project_ids(user_id: str) -> list[str]:
         return _load_project_ids(user_id)
 
 
+def remember_dashboard_projects(user_id: str, ids: list[str], started: float) -> None:
+    """Reuse a complete scoped dashboard read within the existing access TTL."""
+    if len(ids) >= 1000 or time.monotonic() - started >= _PROJECT_IDS_CACHE_TTL:
+        return
+    lock = _project_locks[hash(user_id) % len(_project_locks)]
+    if not lock.acquire(blocking=False):
+        return
+    try:
+        cached = _project_ids_cache.get(user_id)
+        if (not cached or cached[0] < started) and len(_project_ids_cache) < 4096:
+            _project_ids_cache[user_id] = (started, ids)
+    finally:
+        lock.release()
+
+
 def _load_project_ids(user_id: str) -> list[str]:
     cached = _project_ids_cache.get(user_id)
     if cached and (time.monotonic() - cached[0]) < _PROJECT_IDS_CACHE_TTL:

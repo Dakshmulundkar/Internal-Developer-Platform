@@ -331,6 +331,10 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       try {
         if (isApiMode && storageGet('idp_jwt')) {
           await ensureValidSession().catch(() => undefined);
+          // Start the authenticated panel request alongside the profile lookup.
+          // refreshData joins it through sharedRead, including on a hard reload.
+          if (!cancelled && storageGet('idp_jwt') && !location.pathname.startsWith('/share/')
+            && !location.hash.startsWith('#/share/')) void api.dashboard.load().catch(() => undefined);
           const me = await api.auth.me().catch((err: unknown) => {
             const status = (err as Error & { status?: number })?.status;
             if (status === 401 && !cancelled) {

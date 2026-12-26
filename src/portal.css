@@ -356,4 +356,21 @@
   .portal-page .pipeline-tools .portal-segments > button { flex: 1; padding-inline: 7px; font-size: 12px; }
   .portal-page .portal-table :is(.deployment-entry,.incident-entry) td { font-size: 12px; }
   .incident-list[data-compact=true] .incident-entry { grid-template-areas: "title title select" "severity info status"; }
+  .workspace { --gutter: 11px; }
+  .workspace-content.portal-page { --space: 12px; --inset: 12px; }
+  .workspace-content .portal-panel:is(.p-4, .p-5, .p-6) { padding: 12px; }
+  .workspace-content .portal-panel.p-12 { padding: 22px 12px; }
+  .workspace-content .portal-table :is(.deployment-entry,.incident-entry) { gap: 7px; padding: 12px; }
+  .workspace-content .portal-heading h3 { font-size: 16px; }
+  .workspace-content .portal-panel .gap-6 { gap: 12px; }
+  .workspace-content .portal-panel .gap-4 { gap: 10px; }
+  .workspace-content :is(.project-card,.plugin-card) > div { padding: 11px 12px; }
+  .workspace-content .project-card .release-strip { padding-top: 0; }
+  .workspace-content .monitor-filters { gap: 8px; }
+  .workspace-content .probe-tools { padding: 12px; }
+  .workspace-content .portal-segments { max-width: 100%; }
+  .workspace-content .portal-toolbar > *, .workspace-content .portal-panel { min-width: 0; }
+  .workspace-content .portal-panel :is(input,select,textarea) { max-width: 100%; }
+  .workspace-content[data-page=automation] .h-48 { height: 150px; }
+  .workspace-content[data-page=automation] .pipeline-row { padding-block: 10px; }
 }

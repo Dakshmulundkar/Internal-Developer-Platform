@@ -2,12 +2,14 @@
 
 import asyncio
 import logging
+import time
 
 from fastapi import APIRouter, Depends, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from dependencies import get_current_user
+from dependencies import get_current_user, remember_dashboard_projects
+from workspace_reads import read_workspace
 from models.deployment import DeploymentResponse
 from models.incident import IncidentResponse
 from models.notification import NotificationResponse
@@ -33,6 +35,19 @@ class Dashboard(BaseModel):
 @router.get("/dashboard", response_model=Dashboard)
 async def dashboard(response: Response, current_user=Depends(get_current_user)):
     response.headers["Cache-Control"] = "private, no-store"
+    started = time.monotonic()
+    batch = await run_in_threadpool(read_workspace, "dashboard", str(current_user.id))
+    if batch:
+        try:
+            notifications.flatten_notifications(batch["notifications"])
+            scope = batch["security"]
+            scope["incidents"] = [security._format_incident(row) for row in scope["incidents"]]
+            result = Dashboard.model_validate(batch)
+            if result.projects is not None:
+                remember_dashboard_projects(str(current_user.id), [p.id for p in result.projects], started)
+            return result
+        except (KeyError, ValueError, TypeError, AttributeError):
+            logger.warning("Invalid dashboard result, falling back to individual panels")
 
     async def read(fn, **params):
         try:

@@ -224,8 +224,11 @@ button.dash-row:hover { background: var(--control); }
   .dash-metric small span + span::before { display: none; }
 }
 @container (max-width: 640px) {
-  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-  .dash-metric { min-height: 128px; }
+  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .dash-metric { position: relative; min-height: 96px; gap: 3px; padding: 11px; font-size: 12px; }
+  .dash-metric > svg { position: absolute; right: 10px; top: 12px; width: 14px; height: 14px; }
+  .dash-metric strong { font-size: 18px; }
+  .dash-title { margin-bottom: 12px; }
   .dash-metric small { display: flex; font-size: 11px; }
   .dash-metric small span + span::before { display: inline; }
   .dash-range button { padding: 0 9px; font-size: 12px; }
@@ -236,8 +239,9 @@ button.dash-row:hover { background: var(--control); }
   .new-menu > button svg { padding: 8px; }
   .deploy-filters label:first-child { width: 100%; }
   .deploy-filters input { flex: 1; }
-  .activity-content { grid-template-columns: 1fr; gap: 16px; }
-  .daily-chart { height: 180px; min-height: 0; }
+  .activity-content { grid-template-columns: 1fr; gap: 10px; }
+  .daily-chart { height: 144px; min-height: 0; }
+  .report-insight { min-height: 84px; }
   .report-summary { display: grid; grid-template-columns: 1fr 1.6fr; align-content: center; }
   .report-insight { grid-column: 2; grid-row: 1 / 4; margin-top: 0; padding: 9px 10px 6px; gap: 4px; }
   .report-summary > strong { align-self: end; }
@@ -248,15 +252,19 @@ button.dash-row:hover { background: var(--control); }
   .dash-metric small { display: grid; }
   .dash-metric small span + span::before { display: none; }
   .dash-range button { padding: 0 6px; font-size: 11px; }
-  .dash-metric { padding: 12px; }
+  .dash-metric { padding: 10px; }
   .dash-title h3 { font-size: 14px; }
-  .dash-panel:not(.dash-metric) { padding: 14px; }
+  .dash-panel:not(.dash-metric) { padding: 12px; }
   .deploy-pages { margin-left: 0; }
 }
 @container (max-width: 320px) {
+  .dash-metric > svg { display: none; }
   .dash-toolbar { flex-wrap: wrap; }
   .dash-actions { margin-left: auto; }
   .status-content { flex-direction: column; gap: 16px; }
   .status-content dl { width: 100%; }
   .report-donut { width: 136px; }
+}
+@media (max-width: 640px) {
+  .dashboard { --spacing: 11px; --inset: 12px; }
 }
