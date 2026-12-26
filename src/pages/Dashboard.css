@@ -268,23 +268,3 @@ button.dash-row:hover { background: var(--control); }
 @media (max-width: 640px) {
   .dashboard { --spacing: 11px; --inset: 12px; }
 }
-
-/* Temporary visual faults for the manual frontend rollback exercise. */
-.dashboard::before {
-  content: "ROLLBACK TEST  /  Intentional visual errors";
-  background: #ffdf38;
-  color: #241900;
-  padding: 12px 16px;
-  font: 700 15px/1.4 monospace;
-  text-align: center;
-}
-.dashboard .metric-grid > .dash-metric {
-  border: 3px dashed #ff2796;
-  border-radius: 0;
-}
-.dashboard .metric-grid > .dash-metric > span {
-  text-decoration: line-through 3px #ff2796;
-}
-.dashboard .metric-grid > .dash-metric > svg {
-  transform: rotate(180deg);
-}
