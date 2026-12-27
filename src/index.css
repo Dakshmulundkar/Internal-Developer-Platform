@@ -322,7 +322,7 @@ header input:focus-visible {
   animation-delay: .4s;
 }
 
-/* Native select dropdown styling — forces dark theme on all pages */
+/* Keep native menus readable on browsers without customizable select. */
 select {
   background-color: var(--bg-elevated);
   color: rgb(228, 228, 231);
@@ -330,16 +330,83 @@ select {
 }
 
 select option {
-  background-color: var(--bg-surface);
-  color: rgb(228, 228, 231);
+  background-color: var(--panel, var(--bg-surface));
+  color: var(--ink, var(--text-primary));
 }
 
 select option:hover,
 select option:focus,
 select option:active,
 select option:checked {
-  background-color: var(--bg-floating);
-  color: #ffffff;
+  background-color: var(--hover, var(--bg-floating));
+  color: var(--ink, var(--text-primary));
+}
+
+select option:disabled { color: var(--dim, GrayText); }
+
+/* Let the browser handle focus, typeahead, scrolling and popup placement. */
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  @media (forced-colors: none) {
+    .workspace select:not([multiple], [size]),
+    .workspace select:not([multiple], [size])::picker(select) {
+      appearance: base-select;
+    }
+    .workspace select:not([multiple], [size]) {
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+    .workspace select::picker-icon {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-right: 1.5px solid currentColor;
+      border-bottom: 1.5px solid currentColor;
+      transform: translateY(-2px) rotate(45deg);
+      margin-inline: 3px;
+      color: var(--dim);
+      flex: none;
+    }
+    .workspace select:open::picker-icon { transform: translateY(2px) rotate(225deg); }
+    .workspace select::picker(select) {
+      background: var(--panel);
+      color: var(--ink);
+      border: 1px solid var(--stroke);
+      border-radius: 10px;
+      padding: 4px;
+      margin-block: 5px;
+      min-width: anchor-size(width);
+      max-width: calc(100vw - 24px);
+      max-height: min(340px, 48dvh);
+      box-shadow: 0 8px 24px #0002;
+      scrollbar-width: thin;
+      scrollbar-color: var(--raised) transparent;
+      overscroll-behavior: contain;
+    }
+    .workspace select:not([multiple], [size]) option {
+      padding: 8px 10px;
+      border-radius: 6px;
+      line-height: 1.45;
+      font-size: 13px;
+      font-weight: 400;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      cursor: pointer;
+      background: transparent;
+    }
+    .workspace select option::checkmark { order: 1; margin-inline-start: auto; color: var(--violet); }
+    .workspace select:not([multiple], [size]) option:checked {
+      background: color-mix(in srgb, var(--violet) 14%, transparent);
+      font-weight: 550;
+    }
+    .workspace select:not([multiple], [size]) option:enabled:hover { background: var(--hover); }
+    .workspace select option:focus-visible { outline: 2px solid var(--violet); outline-offset: -2px; }
+    @media (pointer: coarse), (max-width: 600px) {
+      .workspace select:not([multiple], [size]) option { min-height: 44px; }
+    }
+  }
 }
 
 /* Respect reduced-motion preferences — neutralize decorative animation */
@@ -589,17 +656,6 @@ select option:checked {
   background-color: var(--bg-elevated);
   color: var(--text-primary);
   border-color: var(--border);
-}
-.light select option {
-  background-color: var(--bg-elevated);
-  color: var(--text-primary);
-}
-.light select option:hover,
-.light select option:focus,
-.light select option:active,
-.light select option:checked {
-  background-color: var(--bg-surface);
-  color: var(--text-primary);
 }
 
 .light ::selection { background: rgba(37, 99, 235, 0.2); color: #1A1D23; }
