@@ -1,0 +1,122 @@
+.workspace-content.portal-page > .registration:first-child {
+  width: min(100%, 740px);
+  margin-inline: auto;
+  padding-block: 4px 26px;
+  font-size: 13px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  --pad: clamp(16px, 3vw, 30px);
+}
+.registration :is(form, fieldset, label, header, div, span, strong, dd) { min-width: 0; }
+.registration > .reg-link { margin-bottom: 16px; }
+.registration .reg-link {
+  color: var(--soft);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+}
+.registration .reg-link:hover { color: var(--ink); text-decoration: underline; }
+.registration button:disabled { cursor: default; }
+.registration button:is(.portal-primary,.portal-secondary):disabled { opacity: .48; }
+.registration :is(.portal-primary,.portal-secondary) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 39px;
+  padding: 8px 16px;
+  font-size: 13px;
+}
+.registration .reg-progress {
+  display: flex;
+  list-style: none;
+  padding: 18px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.reg-progress li { display: flex; align-items: center; }
+.reg-progress li:not(:last-child) { flex: 1; }
+.reg-progress li:not(:last-child)::after { content:''; flex: 1; height: 1px; margin-inline: 16px; background: var(--stroke); }
+.reg-progress button, .registration h3, .reg-subhead, .reg-source, .reg-list > *, .reg-summary dd, .reg-lookup,
+.reg-working, .reg-error, .registration footer, .reg-providers button, .registration .reg-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.registration .reg-progress button { font-size: 12px; font-weight: 550; color: var(--dim); }
+.registration .reg-progress button:disabled { opacity: 1; cursor: default; }
+.reg-progress button span {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 25px;
+  height: 25px;
+  border: 1px solid var(--stroke);
+  font-size: 12px;
+}
+.registration .reg-progress li[aria-current] button { color: var(--ink); }
+.reg-progress li[aria-current] span { background: var(--ink); color: var(--canvas); }
+.reg-progress li:not([aria-current]) button:enabled span { color: var(--positive); }
+.registration fieldset, .registration .reg-complete { display: grid; gap: 16px; padding: var(--pad); }
+.registration h2 { font-size: 21px; font-weight: 600; letter-spacing: -.035em; outline: none; scroll-margin-top: 92px; }
+.registration h3 { font-size: 14px; }
+.registration header p, .reg-caption, .reg-note, .reg-complete p, .reg-working {
+  color: var(--dim); line-height: 1.55; font-size: 13px; font-weight: 400;
+}
+.registration header p { margin-top: 5px; }
+.reg-mode { display: flex; width: 100%; }
+.registration .reg-mode button { flex: 1; min-height: 36px; }
+.registration label { display: block; font-weight: 500; color: var(--soft); }
+.registration :is(input:not([type=checkbox]),textarea,select) {
+  width: 100%; min-width: 0; min-height: 40px; padding: 9px 12px;
+  font-size: 13px; font-weight: 400; border: 1px solid var(--stroke);
+}
+.registration label > :is(input:not([type=checkbox]), select, textarea) { display: block; margin-top: 7px; }
+.registration .reg-lookup { display: flex; margin-top: 7px; }
+.reg-lookup button { flex-shrink: 0; }
+.registration textarea { resize: vertical; }
+.reg-subhead, .registration footer { justify-content: space-between; }
+.reg-list { max-height: 320px; overflow-y: auto; border-radius: 9px; border: 1px solid var(--stroke); }
+.reg-list > * { padding: 12px; text-align: left; width: 100%; gap: 12px; }
+.reg-list > * + * { border-top: 1px solid var(--line); }
+.reg-list button:hover, .reg-providers button:hover { background: var(--hover); }
+.reg-list span, .reg-source strong { flex: 1; }
+.reg-list small { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--dim); margin-top: 3px; }
+.registration svg { flex-shrink: 0; }
+.registration strong { font-weight: 550; }
+.reg-search { position: relative; }
+.reg-search svg { position: absolute; left: 12px; top: calc(50% - 7px); color: var(--dim); }
+.registration .reg-search input { padding-left: 36px; }
+.reg-source, .reg-error, .reg-note { border: 1px solid var(--line); padding: 12px 14px; border-radius: 9px; background: var(--control); }
+.reg-error { color: var(--negative); }
+.reg-error .reg-link { text-decoration: underline; }
+.reg-providers, .reg-pair { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 9px; }
+.reg-pair { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
+.reg-providers button { justify-content: center; padding: 13px 8px; border: 1px solid var(--stroke); border-radius: 8px; }
+.reg-providers button[aria-pressed=true], .reg-list button[aria-pressed=true] {
+  box-shadow: inset 0 0 0 1px var(--violet); background: color-mix(in srgb,var(--violet) 8%,transparent);
+}
+.reg-list button[aria-pressed=true] > svg:last-child, .reg-providers button > svg:last-child { color: var(--violet); }
+.reg-summary > div { display: grid; grid-template-columns: minmax(130px,32%) minmax(0,1fr); gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.reg-summary dt { color: var(--dim); }
+.reg-verified, .reg-complete > svg { color: var(--positive); }
+.reg-working { padding: 0 var(--pad) 16px; }
+.registration footer { padding: 16px var(--pad); border-top: 1px solid var(--line); }
+.reg-complete { justify-items: center; text-align: center; }
+@media(max-width: 600px) {
+  .registration { --pad: 14px; }
+  .registration fieldset { gap: 13px; }
+  .registration .reg-mode button { padding-inline: 3px; font-size: 12px; white-space: normal; line-height: 1.3; min-height: 40px; }
+  .registration :is(input:not([type=checkbox]),select,textarea) { font-size: 16px; }
+  .registration .reg-progress button { flex-direction: column; font-size: 11px; gap: 5px; }
+  .reg-progress li:not(:last-child)::after { margin: -18px 6px 0; }
+  .registration h2 { font-size: 19px; }
+  .registration .reg-lookup, .reg-pair, .reg-summary > div { display: grid; grid-template-columns: minmax(0,1fr); }
+  .reg-summary > div { gap: 4px; }
+  .reg-providers { gap: 6px; }
+  .reg-providers button { padding: 11px 3px; gap: 5px; flex-direction: column; font-size: 12px; }
+  .reg-providers button > svg:last-child { display: none; }
+  .registration :is(.portal-primary,.portal-secondary) { min-height: 42px; padding-inline: 12px; }
+  .registration .reg-link { min-height: 36px; }
+}

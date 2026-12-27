@@ -116,7 +116,6 @@ export const PluginConfig: React.FC = () => {
   const handleSave = async () => {
     setSaveError(null);
     if (missing()) { setSaveError(missing()); return; }
-    if (id === 'render' && !selectedProjects.length) { setSaveError('Select a Render project below.'); return; }
     setSaving(true);
     try {
       await updatePluginConfig(installation.id, {
@@ -364,7 +363,7 @@ export const PluginConfig: React.FC = () => {
           Enabled for Projects
         </h3>
         <div className="space-y-2">
-          {id === 'render' && <p className="text-xs text-zinc-400">Select the Render projects you own. Web and API releases appear separately.</p>}
+          {id === 'render' && <p className="text-xs text-zinc-400">You can save your key first, then import services in Projects. Sync starts when a project is linked.</p>}
           {projects.filter(p => id !== 'render' || p.provider === 'render').map(p => (
             <label key={p.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-white/[0.02] cursor-pointer transition-all">
               <input type="checkbox" disabled={working} checked={selectedProjects.includes(p.id)}

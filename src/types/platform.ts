@@ -28,6 +28,7 @@ export interface Project {
   createdAt: string;
   ownerId: string;
   vercelProjectId?: string;
+  renderServiceIds?: string[];
   netlifySiteId?: string;
   webhookSecret?: string;
   webhookUrl?: string;

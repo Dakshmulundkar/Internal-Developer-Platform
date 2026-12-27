@@ -214,6 +214,44 @@ const auth = {
     apiFetch<Record<string, unknown>>('/auth/me'),
 };
 
+export type ServiceHost = 'render' | 'vercel' | 'netlify';
+export type ServiceConnection = {
+  id: string; name: string; repo: string; branch: string; kind: string; url: string; team?: string | null;
+};
+export type ServiceDraft = {
+  name: string; description: string; repo: string; provider: ServiceHost;
+  environment: 'production' | 'staging' | 'preview'; branch: string; services: string[]; team?: string;
+};
+export type RegistrationOptions = {
+  connected: string[]; teams: {id: string; name: string}[]; githubError?: string;
+  repos: {slug: string; branch: string; private: boolean; description: string}[];
+};
+export type RepositoryInfo = {
+  slug: string; description: string; branches: string[]; default: string; access: string; more: boolean;
+};
+export type RegistrationReview = {
+  repository: string; access: string; count: number; services: (ServiceConnection & {count: number})[];
+  latest: {version: string; status: string; date: string}[]; webhook: string | null; polling: boolean;
+};
+const registration = {
+  options: (page = 1) => apiFetch<RegistrationOptions>(`/projects/registration/options?page=${page}`, {}, true),
+  repository: (repo: string, page = 1, tracked = '') => {
+    const query = new URLSearchParams({ repo, page: String(page), tracked });
+    return apiFetch<RepositoryInfo>(`/projects/registration/repository?${query}`, {}, true);
+  },
+  services: (provider: ServiceHost, team: string, cursor: string) => {
+    const query = new URLSearchParams({ provider, cursor });
+    if (team) query.set('team', team);
+    return apiFetch<{services: ServiceConnection[]; next: string | null}>(`/projects/registration/services?${query}`, {}, true);
+  },
+  verify: (data: ServiceDraft) => apiFetch<RegistrationReview>('/projects/registration/verify', {
+    method: 'POST', body: JSON.stringify(data),
+  }),
+  register: (data: ServiceDraft) => apiFetch<{project: Record<string, unknown>; imported: number}>('/projects/registration/register', {
+    method: 'POST', body: JSON.stringify(data),
+  }),
+};
+
 const projects = {
   list: () =>
     apiFetch<unknown[]>('/projects'),
@@ -847,6 +885,7 @@ async function loadDashboard(fresh = false): Promise<DashboardData> {
 }
 
 export const api = {
+  registration,
   dashboard: { load: loadDashboard },
   auth,
   projects,

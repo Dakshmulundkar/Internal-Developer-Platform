@@ -46,7 +46,7 @@ export const ProjectDetails: React.FC = () => {
   const {
     activeProjectId, projects, deployments, incidents, navigateTo,
     monitoringAlerts, teamMembers, addTeamMember, removeTeamMember,
-    updateTeamMemberRole, user, sentryIssues
+    updateTeamMemberRole, user, sentryIssues, pluginInstallations
   } = usePlatform();
 
   const [activeTab, setActiveTab] = useState<ProjectTab>('overview');
@@ -196,7 +196,9 @@ export const ProjectDetails: React.FC = () => {
                   {webUrl && <a className="portal-primary px-3 py-2 flex items-center gap-2" href={webUrl} target="_blank" rel="noreferrer">Visit App <ExternalLink size={12} /></a>}
                   {apiHealth && <a className="portal-secondary px-3 py-2 flex items-center gap-2" href={apiHealth} target="_blank" rel="noreferrer">API health <ExternalLink size={12} /></a>}
                 </div>
-                <p className="text-zinc-500">Connect Render in Integrations to view previous releases for recovery.</p>
+                <p className="text-zinc-500">{pluginInstallations.some(p => p.status === 'connected' && ['render','plugin-render'].includes(p.pluginId) && p.enabledForProjects?.includes(project.id))
+                  ? 'Render is connected for this project.'
+                  : 'Connect Render in Integrations to view previous releases for recovery.'}</p>
               </div>
             ) : (
               <dl className="project-overview-fields">
@@ -220,7 +222,7 @@ export const ProjectDetails: React.FC = () => {
                 </div>
                 <div>
                   <dt>Webhook</dt>
-                  <dd>Active</dd>
+                  <dd>{project.webhookUrl ? 'Configured' : 'Unverified'}</dd>
                 </div>
               </dl>
             )}

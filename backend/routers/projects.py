@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from database import execute_async, select_projected, supabase
 from dependencies import get_current_user, get_user_project_ids
 from models.project import ProjectCreate, ProjectResponse, ProjectUpdate
+from routers.registration import router as registration_router
 from services import audit_service
 from services.pipeline_file import PipelineFileError, check_repo, fetch_definition
 from services.plugins import crypto
@@ -15,6 +16,7 @@ from services.scheduler_service import ensure_repo_poll_task
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+router.include_router(registration_router)
 _PROJECT_FIELDS = ",".join(ProjectResponse.model_fields)
 
 

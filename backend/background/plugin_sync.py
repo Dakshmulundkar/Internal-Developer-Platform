@@ -69,7 +69,7 @@ async def sync_all_plugins() -> None:
                 if not scope:
                     continue
                 config["_render_projects"] = (supabase.table("projects")
-                    .select("id,repo_owner,repo_name,branch,provider")
+                    .select("id,repo_owner,repo_name,branch,provider,render_service_ids")
                     .eq("owner_id", plugin["installed_by"]).in_("id", scope).execute().data or [])
                 if not config["_render_projects"]:
                     continue

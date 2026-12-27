@@ -170,12 +170,10 @@ async def _save(row, body, user_id):
         ids = await run_in_threadpool(_validate_enabled_projects, user_id, body.enabled_for_projects)
         if set(ids) != set(body.enabled_for_projects):
             raise HTTPException(403, "Project access changed. Refresh your project selection.")
-        if ctx.plugin_id == "plugin-render":
+        if ctx.plugin_id == "plugin-render" and ids:
             from services import render_releases as render
-            if not ids:
-                raise HTTPException(400, "Select a Render project.")
             selected = await execute_async(supabase.table("projects")
-                .select("id,repo_owner,repo_name,branch,provider")
+                .select("id,repo_owner,repo_name,branch,provider,render_service_ids")
                 .eq("owner_id", user_id).eq("provider", "render").in_("id", ids))
             if {p["id"] for p in selected.data or []} != set(ids):
                 raise HTTPException(403, "Select only Render projects that you own.")

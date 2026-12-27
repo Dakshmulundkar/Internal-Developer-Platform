@@ -46,6 +46,8 @@ class ProjectResponse(BaseModel):
     branch: str = "main"
     provider: str
     environment: str = "production"
+    render_service_ids: list[str] | None = None
+    vercel_team_id: str | None = None
     status: str = "queued"
     owner_id: str
     vercel_project_id: Optional[str] = None

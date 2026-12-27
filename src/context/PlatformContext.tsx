@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { api, isApiAvailable, ensureValidSession } from '../services/api';
+import { api, isApiAvailable, ensureValidSession, type ServiceDraft } from '../services/api';
 import { invalidateReads } from '../services/readCache';
 import { WS_BASE } from '../services/endpoints';
 import type { 
@@ -118,7 +118,7 @@ interface PlatformContextProps {
   updateUserConnections: (connections: { github?: string; vercel?: boolean; netlify?: boolean }) => void;
   
   // Core Actions
-  createProject: (projectData: Omit<Project, 'id' | 'createdAt' | 'ownerId' | 'status' | 'webhookUrl' | 'webhookSecret'>) => void;
+  createProject: (data: ServiceDraft) => Promise<{project: Project; imported: number}>;
   deleteProject: (id: string) => Promise<void>;
   updateProject: (id: string, updates: Partial<Project>) => void;
   startRollback: (projectId: string, targetDeploymentId: string) => Promise<void>;
@@ -473,6 +473,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     createdAt: (r.created_at as string) || new Date().toISOString(),
     ownerId: (r.owner_id as string) || '',
     vercelProjectId: r.vercel_project_id as string | undefined,
+    renderServiceIds: r.render_service_ids as string[] | undefined,
     netlifySiteId: r.netlify_site_id as string | undefined,
     webhookUrl: r.webhook_url as string | undefined,
     serviceName: r.service_name as string | undefined,
@@ -1197,61 +1198,14 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
-  const createProject = async (projectData: Omit<Project, 'id' | 'createdAt' | 'ownerId' | 'status' | 'webhookUrl' | 'webhookSecret'>) => {
-    if (!user) return;
-    const projectId = 'p_' + Math.random().toString(36).substr(2, 9);
-    const newProject: Project = {
-      ...projectData,
-      id: projectId,
-      status: 'queued',
-      createdAt: new Date().toISOString(),
-      ownerId: user.id,
-      webhookUrl: '',
-      webhookSecret: 'whsec_' + Math.random().toString(36).substr(2, 8),
-    };
-
-    if (isApiAvailable()) {
-      try {
-        const apiProject = await api.projects.create({
-          name: projectData.name,
-          description: projectData.description,
-          repo_owner: projectData.repoOwner,
-          repo_name: projectData.repoName,
-          branch: projectData.branch,
-          provider: projectData.provider,
-          vercel_project_id: projectData.vercelProjectId,
-          netlify_site_id: projectData.netlifySiteId,
-        });
-        const merged: Project = {
-          ...newProject,
-          id: (apiProject.id as string) || projectId,
-        };
-        setProjects(prev => [...prev, merged]);
-        // In API mode: do NOT simulate build pipeline. Real deployments come via webhooks or sync.
-        const newAudit: AuditLog = {
-          id: 'a_' + Math.random().toString(36).substr(2, 9),
-          userId: user.id,
-          userName: user.name,
-          action: 'PROJECT_CREATE',
-          projectId: merged.id,
-          projectName: merged.name,
-          details: `Created project connected to ${merged.repoOwner}/${merged.repoName} on branch ${merged.branch}.`,
-          createdAt: new Date().toISOString()
-        };
-        setAuditLogs(prev => [newAudit, ...prev]);
-        navigateTo('projects');
-        return;
-      } catch (err) {
-        // A failed server create must surface, never silently fall back to local data
-        console.error('[createProject] API failed:', err);
-        alert('Failed to create project on the server. Please try again.');
-        return;
-      }
-    }
-
-    // Backend unreachable — project creation requires the API server.
-    alert('Backend unreachable. Start the API server to create projects.');
-    navigateTo('projects');
+  const createProject = async (data: ServiceDraft) => {
+    if (!user || !isApiAvailable()) throw new Error('Sign in to register a service.');
+    const result = await api.registration.register(data);
+    if (user.id !== currentUserId.current) throw new Error('Account changed. Refresh Projects.');
+    const project = mapRemoteProject(result.project);
+    setProjects(prev => [project, ...prev.filter(p => p.id !== project.id)]);
+    await refreshData();
+    return { project, imported: result.imported };
   };
 
   const deleteProject = async (id: string) => {

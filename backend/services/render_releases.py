@@ -32,6 +32,8 @@ def repo_slug(value):
 
 
 def matches(service, project, selector):
+    if project.get("render_service_ids") and service.get("id") not in project["render_service_ids"]:
+        return False
     selected = {item.strip() for item in selector.split(",") if item.strip()}
     if selected and service.get("id") not in selected:
         return False
