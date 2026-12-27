@@ -261,6 +261,8 @@
 }
 .pipeline-row > div:nth-child(2) { overflow-wrap: anywhere; }
 .deployment-entry:focus-within { outline: 2px solid var(--violet); outline-offset: -2px; }
+[data-page=deployment-details] .portal-panel { overflow-wrap: anywhere; }
+.deployment-meta svg { flex: none; }
 .assistant-scope { overflow: auto; }
 .assistant-thread { min-height: 0; overflow-wrap: anywhere; }
 @media (max-width: 900px) {
@@ -273,6 +275,49 @@
 }
 @media (max-width: 640px) {
   .pipeline-metrics > :last-child { grid-column: 1 / -1; }
+  .settings-grid .portal-heading > .relative,
+  .settings-grid .portal-heading input { width: 100%; }
+  .settings-grid .portal-heading kbd { display: none; }
+  .portal-page[data-page=project-details] .portal-segments {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .portal-page[data-page=project-details] .portal-segments > button {
+    font-size: 12px;
+    min-height: 36px;
+    gap: 4px;
+    padding-inline: 2px;
+  }
+  .portal-page .automation-item {
+    flex-wrap: wrap;
+    padding: 12px;
+  }
+  .automation-item > button .truncate {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .automation-item > div:last-child {
+    flex-basis: 100%;
+    border-top: 1px solid var(--line);
+    padding-top: 8px;
+    justify-content: flex-end;
+  }
+  .automation-item > div:last-child > span:nth-child(2) { margin-right: auto; }
+  .automation-item > div:last-child > button,
+  .automation-item > div:last-child > div > button { min-height: 36px; min-width: 36px; }
+  .settings-form .grid-cols-3 { gap: 6px; }
+  .settings-form .grid-cols-3 button > .flex:last-child { justify-content: center; gap: 3px; padding: 9px 2px; }
+  .pipeline-row > div:nth-child(3) { grid-row: 4; justify-content: center; }
+  .workspace-content .pipeline-row { padding-inline: 12px; gap: 9px; }
+  .pipeline-identity { display: contents; }
+  .pipeline-identity > div:first-child { grid-column: 2; }
+  .pipeline-identity > div:not(:first-child) { grid-column: 1 / -1; margin-top: 0; }
+  .pipeline-progress { min-width: 0; }
+  .pipeline-step { min-width: 0; }
+  .workspace-content .pipeline-row > div:nth-child(2) .truncate {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .incident-list .relative.flex-1 { flex-basis: 100%; }
   .incident-list select { width: 100%; }
   /* Keep every field and action available without scrolling across a table. */
@@ -328,6 +373,9 @@
   .portal-page .portal-panel.p-12 { padding: 32px 18px; }
   .portal-table :is(th, td) { padding: 12px; }
   .portal-page .portal-segments > button { padding-inline: 10px; }
+}
+@media (max-width: 390px) {
+  .portal-page[data-page=project-details] .portal-segments svg { display: none; }
 }
 
 /* Shared geometry for the signed-in views. */

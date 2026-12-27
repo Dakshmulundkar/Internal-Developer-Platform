@@ -7,6 +7,7 @@ import {
   Search, Plus, ArrowRight, FolderGit2, MoreVertical, Trash2
 } from 'lucide-react';
 import type { Project, DeploymentStatus } from '../types/platform';
+import { repositoryLabel } from '../lib/registration';
 
 export const Projects: React.FC = () => {
   const { projects, navigateTo, deployments, pluginInstallations, deleteProject, theme } = usePlatform();
@@ -258,7 +259,7 @@ export const Projects: React.FC = () => {
                   <span className="text-zinc-500">Repository</span>
                   <div className="flex items-center justify-end gap-1 min-w-0 pl-2 font-mono text-[10px] text-zinc-300">
                     <SiGithub size={14} className="text-zinc-400 shrink-0" />
-                    <span className="truncate" title={`${project.repoOwner}/${project.repoName}`}>{project.repoOwner}/{project.repoName}</span>
+                    <span>{repositoryLabel(project)}</span>
                   </div>
                 </div>
 

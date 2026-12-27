@@ -462,7 +462,7 @@ function BuildRow({ deployment, projectBusy, incidentsCount, alertsCount, rollba
         </div>
 
         {/* Identity */}
-        <div className="flex-1 min-w-0">
+        <div className="pipeline-identity flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm font-semibold text-white truncate">{deployment.projectName}</span>
             <span className="text-[9px] font-mono font-bold bg-white/5 border border-white/[0.06] px-1.5 py-0.5 rounded text-zinc-400">
@@ -479,7 +479,7 @@ function BuildRow({ deployment, projectBusy, incidentsCount, alertsCount, rollba
             )}
           </div>
           <div className="text-xs text-zinc-400 mt-1 truncate font-mono">
-            <span className="text-zinc-500">{deployment.commitHash}</span>
+            <span className="text-zinc-500" title={deployment.commitHash}>{deployment.commitHash?.slice(0, 8)}</span>
             <span className="text-zinc-700 mx-1.5">›</span>
             {deployment.commitMessage}
           </div>
@@ -490,7 +490,7 @@ function BuildRow({ deployment, projectBusy, incidentsCount, alertsCount, rollba
               ) : (
                 <User size={11} className="text-zinc-600" />
               )}
-              {deployment.author}
+              {deployment.author || '—'}
             </span>
             <span className="text-zinc-700">•</span>
             <span>{timeAgo(deployment.createdAt)}</span>

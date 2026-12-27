@@ -211,7 +211,7 @@ export function Header({ onOpenNavigation }: { onOpenNavigation: () => void }) {
       case 'dashboard': return 'Dashboard';
       case 'projects': return 'Projects';
       case 'create-project': return 'Register New Service';
-      case 'project-details': return 'Service Details & Health';
+      case 'project-details': return 'Project details';
       case 'deployments': return 'Deployments';
       case 'deployment-details': return 'Deployment details';
       case 'incidents': return 'Incidents';

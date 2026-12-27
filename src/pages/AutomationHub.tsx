@@ -1295,7 +1295,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
         onDragOver={e => reorderRules.onDragOver(e, index)}
         onDragEnter={e => reorderRules.onDragEnter(e, index)}
         onDrop={e => reorderRules.onDrop(e, index)}
-        className={`group flex items-start gap-2.5 portal-panel p-3.5 transition-colors hover:bg-white/[0.04] ${dragging ? 'opacity-40' : ''} ${dropTarget ? 'ring-1 ring-inset ring-white/40' : ''}`}
+        className={`automation-item group flex items-start gap-2.5 portal-panel p-3.5 transition-colors hover:bg-white/[0.04] ${dragging ? 'opacity-40' : ''} ${dropTarget ? 'ring-1 ring-inset ring-white/40' : ''}`}
       >
         <div
           draggable
@@ -1370,7 +1370,7 @@ export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = '
         onDragOver={e => reorderTasks.onDragOver(e, index)}
         onDragEnter={e => reorderTasks.onDragEnter(e, index)}
         onDrop={e => reorderTasks.onDrop(e, index)}
-        className={`group flex items-start gap-2.5 portal-panel p-3.5 transition-colors hover:bg-white/[0.04] ${dragging ? 'opacity-40' : ''} ${dropTarget ? 'ring-1 ring-inset ring-white/40' : ''}`}
+        className={`automation-item group flex items-start gap-2.5 portal-panel p-3.5 transition-colors hover:bg-white/[0.04] ${dragging ? 'opacity-40' : ''} ${dropTarget ? 'ring-1 ring-inset ring-white/40' : ''}`}
       >
         <div
           draggable

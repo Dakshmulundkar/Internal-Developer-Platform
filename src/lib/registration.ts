@@ -1,6 +1,12 @@
 import type { Project } from '../types/platform';
 import type { ServiceDraft } from '../services/api';
 
+export function repositoryLabel({ repoOwner, repoName }: Pick<Project, 'repoOwner' | 'repoName'>) {
+  if (!repoName) return '—';
+  return normalizeRepository(repoName) ||
+    (repoOwner && !repoName.includes('/') ? repoOwner + '/' + repoName : repoName);
+}
+
 export function normalizeRepository(input: string) {
   const path = input.trim().replace(/^(?:https?:\/\/(?:www\.)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)/i, '')
     .replace(/\/+$/, '').replace(/\.git$/i, '');

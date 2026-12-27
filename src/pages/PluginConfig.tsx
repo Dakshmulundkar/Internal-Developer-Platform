@@ -1,4 +1,5 @@
 import { PluginIcon } from '../components/PluginIcon';
+import { repositoryLabel } from '../lib/registration';
 import { BsMicrosoft } from 'react-icons/bs';
 import { SiSlack } from 'react-icons/si';
 import React, { useState, useEffect } from 'react';
@@ -368,10 +369,10 @@ export const PluginConfig: React.FC = () => {
             <label key={p.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-white/[0.02] cursor-pointer transition-all">
               <input type="checkbox" disabled={working} checked={selectedProjects.includes(p.id)}
                 onChange={() => toggleProject(p.id)}
-                className="w-4 h-4 bg-black/30 border-white/[0.06] rounded" />
+                className="w-4 h-4 shrink-0 bg-black/30 border-white/[0.06] rounded" />
               <div className="text-xs">
                 <span className="font-semibold text-zinc-200">{p.name}</span>
-                <span className="text-zinc-600 font-mono ml-2">{p.repoOwner}/{p.repoName}</span>
+                <span className="text-zinc-400 font-mono block mt-1">{repositoryLabel(p)}</span>
               </div>
             </label>
           ))}

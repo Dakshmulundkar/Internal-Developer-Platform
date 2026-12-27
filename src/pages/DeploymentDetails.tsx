@@ -133,15 +133,15 @@ export const DeploymentDetails: React.FC = () => {
           </div>
 
           {/* Details Row */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-            <div>
+          <div className="deployment-meta grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
+            <div className="col-span-2 md:col-span-1">
               <span className="text-[10px] text-zinc-500 uppercase tracking-wider font-semibold block mb-1">Commit</span>
               <span className="font-mono text-zinc-300 flex items-center gap-1">
                 <GitCommit size={11} className="text-zinc-600" />
-                {deployment.commitHash}
+                <span>{deployment.commitHash || '—'}</span>
               </span>
             </div>
-            <div>
+            <div className="col-span-2 md:col-span-1">
               <span className="text-[10px] text-zinc-500 uppercase tracking-wider font-semibold block mb-1">Branch</span>
               <span className="font-mono text-zinc-300 block">{deployment.branch}</span>
             </div>
@@ -149,7 +149,7 @@ export const DeploymentDetails: React.FC = () => {
               <span className="text-[10px] text-zinc-500 uppercase tracking-wider font-semibold block mb-1">Author</span>
               <span className="text-zinc-300 flex items-center gap-1">
                 <User size={11} className="text-zinc-600" />
-                {deployment.author}
+                <span>{deployment.author || '—'}</span>
               </span>
             </div>
             <div>
