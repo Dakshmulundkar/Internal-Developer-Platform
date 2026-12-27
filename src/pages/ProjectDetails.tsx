@@ -463,8 +463,8 @@ export const ProjectDetails: React.FC = () => {
 
       {/* ── TEAM TAB ── */}
       {activeTab === 'team' && (
-        <div className="portal-panel p-5">
-          <div className="flex justify-between items-center mb-4">
+        <div className="project-team portal-panel p-5">
+          <div className="flex flex-wrap gap-2 justify-between items-center mb-4">
             <h4 className="text-xs font-semibold text-zinc-100 uppercase tracking-wider">
               Team Members
               <span className="ml-2 text-[10px] font-mono bg-white/5 text-zinc-400 border border-white/[0.06] px-1.5 py-0.5 rounded">{projectTeam.length}</span>
@@ -510,7 +510,7 @@ export const ProjectDetails: React.FC = () => {
                       <td className="py-3 text-zinc-500 font-mono text-[10px]">{tm.email}</td>
                       <td className="py-3">
                         {user?.role === 'admin' && !isOwn ? (
-                          <select value={tm.role} onChange={e => updateTeamMemberRole(tm.id, e.target.value as ProjectRole)}
+                          <select aria-label={`Role for ${tm.name}`} value={tm.role} onChange={e => updateTeamMemberRole(tm.id, e.target.value as ProjectRole)}
                             className="bg-black/30 border border-white/[0.06] text-zinc-300 text-[10px] rounded p-0.5 focus:outline-none">
                             <option value="viewer">viewer</option>
                             <option value="developer">developer</option>
@@ -520,10 +520,10 @@ export const ProjectDetails: React.FC = () => {
                           <span className={roleBadge(tm.role)}>{tm.role}</span>
                         )}
                       </td>
-                      <td className="py-3 text-zinc-500 font-mono text-[10px]">{new Date(tm.addedAt).toLocaleDateString()}</td>
+                      <td className="py-3 text-zinc-500 font-mono text-[10px]"><span className="team-since">Since </span>{new Date(tm.addedAt).toLocaleDateString()}</td>
                       <td className="py-3 text-right">
                         {user?.role === 'admin' && !isOwn && (
-                          <button onClick={() => { if (window.confirm(`Remove ${tm.name} from the project?`)) removeTeamMember(tm.id); }}
+                          <button aria-label={`Remove ${tm.name} from project`} onClick={() => { if (window.confirm(`Remove ${tm.name} from the project?`)) removeTeamMember(tm.id); }}
                             className="text-zinc-600 hover:text-red-400 transition-colors">
                             <X size={14} />
                           </button>
@@ -548,7 +548,7 @@ export const ProjectDetails: React.FC = () => {
       {/* Invite Modal */}
       {showInviteModal && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-dark-950 border border-white/[0.06] rounded-xl p-6 w-96 shadow-2xl space-y-4">
+          <div className="bg-dark-950 border border-white/[0.06] rounded-xl p-4 sm:p-6 w-full max-w-sm max-h-[90dvh] overflow-y-auto shadow-2xl space-y-4">
             <div className="flex justify-between items-center">
               <h3 className="text-sm font-semibold text-white">Invite Team Member</h3>
               <button onClick={() => { setShowInviteModal(false); setInviteEmail(''); setInviteRole('developer'); }}

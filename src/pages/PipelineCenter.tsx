@@ -420,9 +420,14 @@ function StageCircles({ deployment }: { deployment: Deployment }) {
     <div className="pipeline-progress" role="group" aria-label="Pipeline progress">
       {stages.map(({ name, status }, index) => {
         const Icon = STAGE_ICONS[stageNames[index]];
+        // Color the summary by overall success. Keep provider evidence in the drill-down.
+        const complete = deployment.status === 'ready';
+        const label = complete && status !== 'success'
+          ? `${name} · Pipeline succeeded (${status === 'pending' ? 'no stage result' : 'reported ' + status})`
+          : `${name} · ${status}`;
         return (
-          <div className="pipeline-step" key={name} data-state={status}
-            role="img" title={`${name} · ${status}`} aria-label={`${name} ${status}`}>
+          <div className="pipeline-step" key={name} data-state={complete ? 'success' : status}
+            role="img" title={label} aria-label={label}>
             <span><Icon size={15} /></span>
             {name}
           </div>

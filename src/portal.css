@@ -263,6 +263,30 @@
 .deployment-entry:focus-within { outline: 2px solid var(--violet); outline-offset: -2px; }
 [data-page=deployment-details] .portal-panel { overflow-wrap: anywhere; }
 .deployment-meta svg { flex: none; }
+.project-team .team-since { display: none; }
+@media (max-width: 767px) {
+  .project-team :is(table, tbody) { display: block; }
+  .project-team thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .project-team tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "member member remove" "email email email" "since role role";
+    align-items: center;
+    gap: 5px 8px;
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+  }
+  .project-team td { min-width: 0; padding: 0; overflow-wrap: anywhere; }
+  .project-team td:first-child { grid-area: member; font-size: 14px; }
+  .project-team td:nth-child(2) { grid-area: email; font: inherit; color: var(--dim); }
+  .project-team td:nth-child(3) { grid-area: role; justify-self: end; }
+  .project-team td:nth-child(4) { grid-area: since; font: inherit; color: var(--dim); }
+  .project-team td:last-child { grid-area: remove; }
+  .project-team td button { display: grid; place-items: center; width: 40px; height: 40px; }
+  .project-team td select { padding-inline: 10px; min-height: 40px; }
+  .project-team .team-since { display: inline; }
+  .project-team > div:last-child { margin-top: 0; font-size: 12px; line-height: 1.6; }
+}
 .assistant-scope { overflow: auto; }
 .assistant-thread { min-height: 0; overflow-wrap: anywhere; }
 @media (max-width: 900px) {
