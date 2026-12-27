@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from background.plugin_sync import sync_all_plugins
 from config import settings
 from database import execute_async, supabase
-from dependencies import get_current_user, get_optional_user, get_user_project_ids
+from dependencies import require_project_write, get_current_user, get_optional_user, get_user_project_ids
 from services.incident_service import create_from_alert
 from services.plugins import crypto
 from services.plugins.registry import normalize_plugin_id
@@ -87,7 +87,7 @@ async def trigger_monitoring_sync(
     current_user=Depends(get_current_user),
 ):
     """Trigger an immediate background synchronization across all active plugins."""
-    background_tasks.add_task(sync_all_plugins)
+    background_tasks.add_task(sync_all_plugins, str(current_user.id))
     return {"status": "sync_triggered"}
 
 
@@ -100,6 +100,7 @@ async def handle_probe(
     """Probe the specified project endpoints and record alerts/incidents."""
     project_ids = await run_in_threadpool(_user_project_ids, str(current_user.id))
     resolved = await run_in_threadpool(_resolve_project_param, project_id, project_ids)
+    await run_in_threadpool(require_project_write, str(current_user.id), resolved)
 
     try:
         results = await probe_project(project_id=resolved, custom_url=custom_url)
@@ -119,6 +120,7 @@ async def handle_trigger_test(
     """Execute a simulated testing button action (500, slow request, storm, etc.)."""
     project_ids = await run_in_threadpool(_user_project_ids, str(current_user.id))
     resolved = await run_in_threadpool(_resolve_project_param, body.project_id, project_ids)
+    await run_in_threadpool(require_project_write, str(current_user.id), resolved)
 
     try:
         outcome = await trigger_test_event(
@@ -154,6 +156,7 @@ def ingest_event(
     if current_user:
         project_ids = _user_project_ids(str(current_user.id))
         if body.project_id and body.project_id in project_ids:
+            require_project_write(str(current_user.id), body.project_id)
             assigned_project_id = body.project_id
     else:
         # Unauthenticated: require BOTH a valid UUID project_id AND the shared

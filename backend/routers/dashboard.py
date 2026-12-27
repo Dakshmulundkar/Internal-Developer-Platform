@@ -57,6 +57,7 @@ async def dashboard(response: Response, current_user=Depends(get_current_user)):
             notifications.flatten_notifications(batch["notifications"])
             scope = batch["security"]
             scope["incidents"] = [security._format_incident(row) for row in scope["incidents"]]
+            batch["team"] = team.public_members(batch.get("team") or [])
             result = Dashboard.model_validate(batch)
             if result.projects is not None:
                 remember_dashboard_projects(str(current_user.id), [p.id for p in result.projects], started)

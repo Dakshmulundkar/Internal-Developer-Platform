@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from database import execute_async, select_projected, supabase
 from pagination import PageLimit, PageOffset, paginate
-from dependencies import get_current_user, get_user_project_ids
+from dependencies import require_project_write, get_current_user, get_user_project_ids
 from models.incident import (
     CommentCreate,
     FeedbackUpdate,
@@ -164,6 +164,12 @@ async def create_incident(body: IncidentCreate, current_user=Depends(get_current
     project_ids = await run_in_threadpool(_user_project_ids, str(current_user.id))
     if body.project_id not in project_ids:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    await run_in_threadpool(require_project_write, str(current_user.id), body.project_id, admin=body.assigned_to is not None)
+    if body.deployment_id:
+        linked = await execute_async(supabase.table("deployments").select("id")
+                                     .eq("id", body.deployment_id).eq("project_id", body.project_id))
+        if not linked.data:
+            raise HTTPException(400, "Select a deployment from this project.")
     res = await execute_async(supabase.table("incidents").insert(body.model_dump()))
     if not res.data:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Failed to create incident")
@@ -201,6 +207,7 @@ async def resolve_incident(incident_id: str, current_user=Depends(get_current_us
     inc = await execute_async(supabase.table("incidents").select("*").eq("id", incident_id).single())
     if not inc.data or inc.data.get("project_id") not in project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
+    await run_in_threadpool(require_project_write, str(current_user.id), inc.data["project_id"])
 
     now = datetime.now(timezone.utc).isoformat()
     res = await execute_async(supabase.table("incidents").update({
@@ -259,6 +266,7 @@ async def ignore_incident(
     inc = await execute_async(supabase.table("incidents").select("*").eq("id", incident_id).single())
     if not inc.data or inc.data.get("project_id") not in project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
+    await run_in_threadpool(require_project_write, str(current_user.id), inc.data["project_id"])
 
     ignored_reason = body.get("ignored_reason", "")
     res = await execute_async(supabase.table("incidents").update({"status": "resolved", "ignored_reason": ignored_reason}).eq("id", incident_id))
@@ -333,6 +341,7 @@ async def submit_feedback(
     inc = await execute_async(supabase.table("incidents").select("project_id").eq("id", incident_id).single())
     if not inc.data or inc.data.get("project_id") not in project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
+    await run_in_threadpool(require_project_write, str(current_user.id), inc.data["project_id"])
 
     # Keep legacy "latest" columns in sync (old readers keep working).
     updates: dict = {"feedback_is_real": body.is_real}
@@ -375,6 +384,7 @@ async def update_incident(
     inc = await execute_async(supabase.table("incidents").select("*").eq("id", incident_id).single())
     if not inc.data or inc.data.get("project_id") not in project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
+    await run_in_threadpool(require_project_write, str(current_user.id), inc.data["project_id"], admin=body.assigned_to is not None)
 
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if not updates:
@@ -424,6 +434,7 @@ async def remediate_incident(incident_id: str, current_user=Depends(get_current_
     inc = await execute_async(supabase.table("incidents").select("*").eq("id", incident_id).single())
     if not inc.data or inc.data.get("project_id") not in project_ids:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
+    await run_in_threadpool(require_project_write, str(current_user.id), inc.data["project_id"])
     incident = inc.data
 
     cached = await ai_service.get_cached(incident_id)
@@ -436,7 +447,7 @@ async def remediate_incident(incident_id: str, current_user=Depends(get_current_
         try:
             dep = await execute_async(supabase.table("deployments").select(
                 "error_message,provider,branch,version,stages").eq(
-                "id", incident["deployment_id"]).single())
+                "id", incident["deployment_id"]).eq("project_id", incident["project_id"]).single())
             if dep.data:
                 deployment = dep.data
                 stages = deployment.get("stages") or []

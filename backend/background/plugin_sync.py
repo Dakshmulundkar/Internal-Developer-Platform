@@ -42,13 +42,16 @@ def _sync_due(plugin: dict, now: float) -> bool:
     return (now - ts) >= interval
 
 
-async def sync_all_plugins() -> None:
+async def sync_all_plugins(user_id: str | None = None) -> None:
     """
     Fetch all connected plugin installations from Supabase.
     Each row stores the user's own API credentials — no server-level env vars needed.
     Fetching is dispatched through per-plugin adapters; failures are isolated per plugin.
     """
-    res = supabase.table("plugin_installations").select("*").eq("status", "connected").execute()
+    query = supabase.table("plugin_installations").select("*").eq("status", "connected")
+    if user_id:
+        query = query.eq("installed_by", user_id)
+    res = query.execute()
     if not res.data:
         return
 
@@ -59,6 +62,15 @@ async def sync_all_plugins() -> None:
         pid = normalize_plugin_id(plugin.get("plugin_id", ""))
         if not _sync_due(plugin, now):
             continue
+        # Ignore stale grants to projects the installer no longer controls.
+        enabled = plugin.get("enabled_for_projects") or []
+        if enabled:
+            owned = supabase.table("projects").select("id").eq(
+                "owner_id", plugin["installed_by"]).in_("id", enabled).execute().data
+            allowed = {p["id"] for p in owned or []}
+            plugin["enabled_for_projects"] = [pid_ for pid_ in enabled if pid_ in allowed]
+            if not plugin["enabled_for_projects"]:
+                continue
         alerts: list = []
 
         try:
@@ -102,7 +114,7 @@ async def sync_all_plugins() -> None:
         for alert in alert_rows:
             try:
                 alert["project_id"] = alert.get("project_id") or fallback_project_id
-                if not alert.get("project_id"):
+                if alert.get("project_id") not in (enabled_projects or [fallback_project_id]) or not alert.get("project_id"):
                     logger.debug("Plugin alert has no project_id, skipping")
                     continue
 
@@ -148,7 +160,7 @@ async def sync_all_plugins() -> None:
                 dep = dict(dep)
                 dep.pop("kind", None)
                 dep["project_id"] = dep.get("project_id") or fallback_project_id
-                if not dep.get("project_id") or not dep.get("version"):
+                if dep.get("project_id") not in (enabled_projects or [fallback_project_id]) or not dep.get("project_id") or not dep.get("version"):
                     continue
                 existing_dep = (
                     supabase.table("deployments")

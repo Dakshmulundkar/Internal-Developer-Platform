@@ -1,3 +1,5 @@
+import { projectRole } from '../lib/projectRole';
+import { InviteLinks } from '../components/ProjectInvites';
 import { AccountAvatar } from '../components/AccountAvatar';
 import { SiGithub, SiOpenai } from 'react-icons/si';
 import React, { useState, useEffect } from 'react';
@@ -15,7 +17,7 @@ import { ChatGPTLocalCard } from '../components/settings/ChatGPTLocalCard';
 type CardId = 'ai' | 'providers' | 'plugins' | 'notifications' | 'security-webhook' | 'user-profile' | 'team' | 'appearance' | 'account' | 'security' | 'credentials' | 'preferences';
 
 export const Settings: React.FC = () => {
-  const { user, updateUserConnections, pluginInstallations, navigateTo, teamMembers, addTeamMember, removeTeamMember, updateTeamMemberRole, projects, activeSettingsCard, theme, setTheme } = usePlatform();
+  const { user, updateUserConnections, pluginInstallations, navigateTo, teamMembers, removeTeamMember, updateTeamMemberRole, projects, activeSettingsCard, theme, setTheme } = usePlatform();
 
   const [activeCard, setActiveCard] = useState<CardId | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -350,7 +352,7 @@ export const Settings: React.FC = () => {
       case 'team':
         return <TeamSection
           user={user!} projects={projects} teamMembers={teamMembers}
-          addTeamMember={addTeamMember} removeTeamMember={removeTeamMember}
+          removeTeamMember={removeTeamMember}
           updateTeamMemberRole={updateTeamMemberRole} />;
 
       case 'appearance':
@@ -697,25 +699,19 @@ function PreferencesCard() {
 
 interface TeamSectionProps {
   user: { id: string };
-  projects: Array<{ id: string; name: string }>;
+  projects: Array<{ id: string; name: string; ownerId: string }>;
   teamMembers: Array<{
     id: string; userId: string; name: string; email: string;
-    role: ProjectRole; projectId: string; status?: string; addedAt: string;
+    role: ProjectRole; projectId: string; status?: "invited" | "accepted" | "declined"; addedAt: string;
   }>;
-  addTeamMember: ReturnType<typeof usePlatform>['addTeamMember'];
   removeTeamMember: (id: string) => void;
   updateTeamMemberRole: (id: string, role: ProjectRole) => void;
 }
 
 const TeamSection: React.FC<TeamSectionProps> = ({
-  user, projects, teamMembers, addTeamMember, removeTeamMember, updateTeamMemberRole,
+  user, projects, teamMembers, removeTeamMember, updateTeamMemberRole,
 }) => {
   const [showInviteModal, setShowInviteModal] = useState(false);
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState<ProjectRole>('developer');
-  const [inviteError, setInviteError] = useState('');
-  const [inviteSending, setInviteSending] = useState(false);
-  const [inviteSent, setInviteSent] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState(projects[0]?.id || '');
 
   useEffect(() => {
@@ -735,43 +731,14 @@ const TeamSection: React.FC<TeamSectionProps> = ({
     ? teamMembers.filter(tm => tm.projectId === scopeProjectId)
     : [];
 
-  const handleInvite = async () => {
-    if (!inviteEmail.trim()) { setInviteError('Please enter an email address.'); return; }
-    const scopeId = selectedProjectId || projects[0]?.id;
-    if (!scopeId) {
-      setInviteError('No project available. Create a project before inviting team members.');
-      return;
-    }
-    setInviteError('');
-    setInviteSending(true);
-    setInviteSent(false);
-    try {
-      await addTeamMember({
-        userId: 'u_pending_' + Math.random().toString(36).substr(2, 6),
-        name: inviteEmail.split('@')[0],
-        email: inviteEmail,
-        role: inviteRole,
-        projectId: scopeId,
-      });
-      setInviteSent(true);
-      setTimeout(() => {
-        setShowInviteModal(false);
-        setInviteEmail('');
-        setInviteRole('developer');
-        setInviteSent(false);
-      }, 2000);
-    } catch (err: unknown) {
-      setInviteError(err instanceof Error ? err.message : 'Failed to send invite.');
-    } finally {
-      setInviteSending(false);
-    }
-  };
-
+  const project = projects.find(p => p.id === scopeProjectId);
+  const isOwner = project?.ownerId === user?.id;
+  const canManage = projectRole(project, teamMembers, user?.id) === 'admin';
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        {projects.length > 1 && (
-          <div className="flex items-center gap-2 text-xs">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
+        {projects.length > 0 && (
+          <div className="flex min-w-0 items-center gap-2 text-xs">
             <span className="text-zinc-500 shrink-0">Project:</span>
             <select value={selectedProjectId} onChange={e => setSelectedProjectId(e.target.value)}
               className="bg-black/30 border border-white/[0.06] text-zinc-300 rounded px-2 py-1 text-xs">
@@ -779,16 +746,16 @@ const TeamSection: React.FC<TeamSectionProps> = ({
             </select>
           </div>
         )}
-        <button onClick={() => setShowInviteModal(true)}
+        {canManage && <button onClick={() => setShowInviteModal(true)}
           className="text-xs font-semibold text-zinc-300 border border-white/[0.06] hover:border-white/20 bg-white/[0.03] hover:bg-white/[0.05] px-4 py-2 rounded-lg transition-all">
-          + Invite Member
-        </button>
+          + Invite by link
+        </button>}
       </div>
 
       {projectMembers.length === 0 ? (
         <div className="text-center py-8 text-zinc-600">
           <p className="text-xs font-semibold text-zinc-500">No members yet</p>
-          <p className="text-[11px] mt-1 text-zinc-600">Click "Invite Member" to add your first team member.</p>
+          <p className="text-[11px] mt-1 text-zinc-600">{canManage ? 'Create a link to invite teammates.' : 'Only project administrators can invite members.'}</p>
         </div>
       ) : (
         <div className="space-y-2">
@@ -797,7 +764,7 @@ const TeamSection: React.FC<TeamSectionProps> = ({
             const initials = tm.name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase();
             const statusColor = tm.status === 'accepted' ? 'text-emerald-400' : tm.status === 'declined' ? 'text-red-400' : 'text-amber-400';
             return (
-              <div key={tm.id} className="flex items-center justify-between p-3 bg-white/[0.02] rounded-xl border border-white/[0.06]">
+              <div key={tm.id} className="flex flex-wrap gap-2 items-center justify-between p-3 bg-white/[0.02] rounded-xl border border-white/[0.06]">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-zinc-700 to-zinc-500 flex items-center justify-center text-[10px] font-bold text-white shrink-0">
                     {initials}
@@ -807,16 +774,16 @@ const TeamSection: React.FC<TeamSectionProps> = ({
                     <span className="text-[11px] text-zinc-500 font-mono block truncate">{tm.email}</span>
                   </div>
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex items-center gap-3 flex-wrap">
                   <span className={roleClass(tm.role)}>{tm.role}</span>
                   <span className={`text-[11px] font-mono ${statusColor}`}>{tm.status || 'invited'}</span>
-                  {!isOwnRow && (
+                  {canManage && !isOwnRow && tm.userId !== project?.ownerId && (isOwner || tm.role !== 'admin') && (
                     <div className="flex items-center gap-1.5">
                       <select value={tm.role} onChange={e => updateTeamMemberRole(tm.id, e.target.value as ProjectRole)}
                         className="bg-black/30 border border-white/[0.06] text-zinc-300 text-[10px] rounded p-0.5">
                         <option value="viewer">viewer</option>
                         <option value="developer">developer</option>
-                        <option value="admin">admin</option>
+                        {isOwner && <option value="admin">admin</option>}
                       </select>
                       <button onClick={() => { if (window.confirm('Remove member?')) removeTeamMember(tm.id); }}
                         className="text-red-400 hover:text-red-300 text-xs font-mono">×</button>
@@ -829,89 +796,8 @@ const TeamSection: React.FC<TeamSectionProps> = ({
         </div>
       )}
 
-      {showInviteModal && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-          <div className="bg-dark-950 border border-white/[0.06] rounded-xl p-6 w-[420px] space-y-4">
-            <div className="flex items-center justify-between">
-              <h4 className="text-sm font-semibold text-white">Invite Team Member</h4>
-              <button type="button" onClick={() => { setShowInviteModal(false); setInviteEmail(''); setInviteRole('developer'); }} className="text-zinc-500 hover:text-zinc-300"><X size={16} /></button>
-            </div>
-
-            {inviteSent ? (
-              <div className="py-6 flex flex-col items-center gap-3 text-center">
-                <div className="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
-                  <CheckCircle size={22} className="text-emerald-400" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-white">Invitation sent!</p>
-                  <p className="text-[11px] text-zinc-400 mt-1 leading-relaxed">
-                    <span className="font-mono text-zinc-300">{inviteEmail}</span> received an email invite.
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="bg-blue-500/5 border border-blue-500/15 rounded-lg px-3 py-2.5 flex gap-2.5 text-[11px] text-zinc-400 leading-relaxed">
-                  <Mail size={14} className="text-blue-400 shrink-0 mt-0.5" />
-                  <span>
-                    The invitation is sent <strong className="text-zinc-200">by email via Resend</strong> and,
-                    if the address matches an existing account, also as an <strong className="text-zinc-200">in-platform notification</strong>.
-                  </span>
-                </div>
-
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-[10px] font-semibold text-zinc-400 mb-1.5">Email address</label>
-                    <input type="email" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)}
-                      placeholder="developer@company.com"
-                      className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md py-2 px-3 text-xs" />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-zinc-400 mb-1.5">Role</label>
-                    <select value={inviteRole} onChange={e => setInviteRole(e.target.value as ProjectRole)}
-                      className="w-full bg-black/30 border border-white/[0.06] text-zinc-300 rounded-md py-2 px-3 text-xs">
-                      <option value="viewer">viewer — read-only access</option>
-                      <option value="developer">developer — can manage deployments</option>
-                      <option value="admin">admin — full project control</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-zinc-400 mb-1.5">Add to project</label>
-                    {projects.length > 0 ? (
-                      <select value={selectedProjectId || projects[0]?.id || ''} onChange={e => setSelectedProjectId(e.target.value)}
-                        className="w-full bg-black/30 border border-white/[0.06] text-zinc-300 rounded-md py-2 px-3 text-xs">
-                        {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                      </select>
-                    ) : (
-                      <div className="text-[10px] text-amber-400/90 bg-white/[0.02] border border-white/[0.06] rounded px-3 py-2">
-                        No projects yet — create a project before inviting team members.
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {inviteError && (
-                  <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-[11px] rounded-md p-2.5 flex items-center gap-2">
-                    <AlertCircle size={12} />
-                    <span>{inviteError}</span>
-                  </div>
-                )}
-
-                <div className="flex justify-end gap-3 pt-2 border-t border-white/[0.06]">
-                  <button type="button" onClick={() => { setShowInviteModal(false); setInviteEmail(''); setInviteRole('developer'); setInviteError(''); }}
-                    className="px-3 py-1.5 rounded portal-secondary text-zinc-300 text-xs font-medium">Cancel</button>
-                  <button type="button" onClick={handleInvite} disabled={inviteSending}
-                    className="px-3 py-1.5 rounded portal-primary text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5">
-                    {inviteSending
-                      ? <><span className="w-3 h-3 rounded-full border border-black border-t-transparent animate-spin" /> Sending…</>
-                      : <>Send Invite</>}
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
+      {showInviteModal && project && canManage &&
+        <InviteLinks key={project.id} projectId={project.id} name={project.name} close={() => setShowInviteModal(false)}/>}
     </div>
   );
 };

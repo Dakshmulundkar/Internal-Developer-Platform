@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 from fastapi.concurrency import run_in_threadpool
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from database import supabase
@@ -69,7 +69,19 @@ def _load_identity(token: str):
         return user
 
 
-async def get_current_user(
+async def get_current_user(request: Request, credentials: HTTPAuthorizationCredentials = Depends(_bearer)):
+    user = await _authenticated_identity(credentials)
+    # Gate repository actions at the authentication boundary before a handler runs.
+    route = request.scope.get("route")
+    if request.method == "POST" and getattr(route, "path", "").startswith("/repo/autofix/"):
+        data = await request.json()
+        if not isinstance(data, dict) or not isinstance(data.get("project_id"), str):
+            raise HTTPException(422, "A project ID is required.")
+        await run_in_threadpool(require_project_write, str(user.id), data["project_id"])
+    return user
+
+
+async def _authenticated_identity(
     credentials: HTTPAuthorizationCredentials = Depends(_bearer),
 ):
     """Extract and validate the JWT from the Authorization header.
@@ -122,6 +134,29 @@ async def get_optional_user(
         return await run_in_threadpool(_load_identity, token)
     except Exception:
         return None
+
+
+def invalidate_membership(uid):
+    if uid:
+        with _project_locks[hash(uid) % len(_project_locks)]:
+            _project_ids_cache.pop(uid, None)
+
+
+def require_project_write(uid, pid, admin=False):
+    """Always check the current project, never a global account role or cached read scope."""
+    if not pid or not uid:
+        raise HTTPException(403, "Project access required.")
+    projects = supabase.table("projects").select("owner_id").eq("id", pid).limit(1).execute().data
+    if not projects:
+        raise HTTPException(404, "Project not found.")
+    if str(projects[0]["owner_id"]) == str(uid):
+        return "owner"
+    members = (supabase.table("team_members").select("role").eq("user_id", uid)
+               .eq("project_id", pid).eq("status", "accepted").limit(1).execute().data)
+    role = members[0]["role"] if members else None
+    if role != "admin" and (admin or role != "developer"):
+        raise HTTPException(403, "Your project role does not allow this action.")
+    return role
 
 
 def get_user_project_ids(user_id: str) -> list[str]:

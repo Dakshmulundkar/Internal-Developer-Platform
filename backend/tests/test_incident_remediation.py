@@ -49,6 +49,8 @@ def _wire(monkeypatch, incident=None, deployment=None, cached=None, llm=None):
     import services.ai_service as ai
 
     def table(name):
+        if name == "projects":
+            return FakeTable([{"id": "p1", "owner_id": "u1"}])
         if name == "incidents":
             t = FakeTable([incident] if incident else [])
             return t

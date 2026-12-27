@@ -1,0 +1,24 @@
+.workspace dialog.project-invite {
+  margin: auto; width: min(420px, 94vw); max-height: 90dvh; overflow: auto;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--stroke);
+  padding: clamp(14px,4vw,22px); border-radius: 14px; font-size: 14px; overflow-wrap: anywhere;
+}
+.project-invite[open] { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; }
+.project-invite::backdrop { background: #0009; }
+.project-invite header, .project-invite section > div, .invite-options {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.project-invite h3 { font-size: 17px; font-weight: 600; }
+.project-invite p, .project-invite small { display: block; color: var(--dim); line-height: 1.55; }
+.project-invite p strong { color: var(--ink); }
+.project-invite [role=alert], .project-invite section button { color: var(--negative); }
+.project-invite section > div { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+.project-invite button { min-height: 40px; cursor: pointer; }
+.project-invite button:disabled { opacity: .55; cursor: wait; }
+.project-invite :is(.portal-primary,.portal-secondary) { display: flex; justify-content: center; align-items: center; gap: 8px; }
+.project-invite .invite-options button { flex: 1; }
+.project-invite button[aria-pressed], .project-invite input, .project-invite select {
+  border: 1px solid var(--stroke); background: var(--control); color: var(--ink); border-radius: 8px; padding: 10px;
+}
+.project-invite button[aria-pressed=true] { border-color: var(--violet); background: color-mix(in srgb,var(--violet) 10%,transparent); }
+.project-invite input, .project-invite select { width: 100%; min-width: 0; margin-top: 6px; font-size: 16px; }

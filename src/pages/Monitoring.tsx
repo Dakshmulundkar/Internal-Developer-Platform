@@ -1,3 +1,4 @@
+import { projectRole } from '../lib/projectRole';
 import { SourceIcon } from '../components/PluginIcon';
 import { alertStatusLabel } from '../lib/monitoringAlerts';
 import React, { useState, useEffect } from 'react';
@@ -39,7 +40,7 @@ const sentryLevelColor = (level: string) => {
 };
 
 export const Monitoring: React.FC = () => {
-  const { monitoringAlerts, refreshMonitoringAlerts, navigateTo, projects, pluginInstallations, refreshData: refreshPlatformData } = usePlatform();
+  const { teamMembers, user, monitoringAlerts, refreshMonitoringAlerts, navigateTo, projects, pluginInstallations, refreshData: refreshPlatformData } = usePlatform();
   const [showProbes, setShowProbes] = useState(false);
   const [tab, setTab] = useState<'alerts' | 'sentry'>('alerts');
   const [search, setSearch] = useState('');
@@ -56,6 +57,7 @@ export const Monitoring: React.FC = () => {
   const [liveSentryIssues, setLiveSentryIssues] = useState<SentryIssue[] | null>(null);
   const [sentryLoading, setSentryLoading] = useState(false);
 
+  const writable = React.useMemo(() => projects.filter(p => projectRole(p, teamMembers, user?.id) !== 'viewer'), [projects, teamMembers, user?.id]);
   // Auto-detect target test URL from Vercel plugin or projects
   const vercelPlugin = pluginInstallations.find(p => p.pluginId === 'vercel');
   const detectedUrl = vercelPlugin?.baseUrl || (
@@ -74,10 +76,10 @@ export const Monitoring: React.FC = () => {
   }, [detectedUrl]);
 
   useEffect(() => {
-    if (projects.length > 0 && !targetProjectId) {
-      setTargetProjectId(projects[0].id);
+    if (writable.length && !writable.some(p => p.id === targetProjectId)) {
+      setTargetProjectId(writable[0].id);
     }
-  }, [projects, targetProjectId]);
+  }, [writable, targetProjectId]);
 
   const refreshAlerts = React.useCallback(async (fresh = true) => {
     setIsRefreshing(true);
@@ -98,7 +100,7 @@ export const Monitoring: React.FC = () => {
   }, [refreshAlerts]);
 
   const handleRunTest = async (testType: string) => {
-    const targetId = targetProjectId || projects[0]?.id;
+    const targetId = writable.find(p => p.id === targetProjectId)?.id;
     if (!targetId) return;
     setTriggeringAction(testType);
     setTestMessage(null);
@@ -117,7 +119,7 @@ export const Monitoring: React.FC = () => {
   };
 
   const handleRunProbe = async () => {
-    const targetId = targetProjectId || projects[0]?.id;
+    const targetId = writable.find(p => p.id === targetProjectId)?.id;
     if (!targetId) return;
     setTriggeringAction('probe');
     setTestMessage(null);
@@ -193,7 +195,7 @@ export const Monitoring: React.FC = () => {
           <button onClick={() => setTab('alerts')} aria-pressed={tab === 'alerts'}>Alerts</button>
           <button onClick={() => setTab('sentry')} aria-pressed={tab === 'sentry'}>Sentry issues ({sentryIssues.length})</button>
         </div>
-        <button className="portal-secondary" aria-expanded={showProbes} aria-controls="probe-tools" onClick={() => setShowProbes(v => !v)}>
+        <button className="portal-secondary" disabled={!writable.length} aria-expanded={showProbes} aria-controls="probe-tools" onClick={() => setShowProbes(v => !v)}>
           <Zap size={14} /> Live tests &amp; probes
         </button>
       </div>
@@ -215,7 +217,7 @@ export const Monitoring: React.FC = () => {
               onChange={e => setTargetProjectId(e.target.value)}
               className="bg-black/40 border border-white/[0.08] text-zinc-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none"
             >
-              {projects.map(p => (
+              {writable.map(p => (
                 <option key={p.id} value={p.id}>
                   {p.name} {p.vercelProjectId ? `(${p.vercelProjectId})` : ''}
                 </option>

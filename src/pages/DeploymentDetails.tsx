@@ -1,3 +1,4 @@
+import { projectRole } from '../lib/projectRole';
 import { SourceIcon } from '../components/PluginIcon';
 import React, { useState, useRef, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
@@ -14,7 +15,7 @@ import { alertSourceColor } from '../lib/alertUtils';
 
 export const DeploymentDetails: React.FC = () => {
   const { 
-    activeDeploymentId, 
+    activeDeploymentId, user, projects, teamMembers, 
     deployments, 
     navigateTo, 
     triggerWebhookSimulation,
@@ -54,6 +55,8 @@ export const DeploymentDetails: React.FC = () => {
   const projectStableDeploys = deployments.filter(
     d => d.projectId === deployment.projectId && d.status === 'ready' && d.id !== deployment.id
   );
+  const project = projects.find(p => p.id === deployment.projectId);
+  const writable = projectRole(project, teamMembers, user?.id) !== 'viewer';
   const stableTarget = projectStableDeploys[0];
 
   const handleRetryPipeline = async () => {
@@ -170,7 +173,7 @@ export const DeploymentDetails: React.FC = () => {
             {deployment.provider === 'render' ? (
               <a href="https://dashboard.render.com/" target="_blank" rel="noreferrer"
                 className="portal-primary px-4 py-2 text-xs">Open Render</a>
-            ) : <button
+            ) : writable && <button
               onClick={handleRetryPipeline}
               disabled={isRetrying || deployment.status === 'building'}
               className="portal-primary disabled:opacity-50 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5 font-mono"
@@ -181,7 +184,7 @@ export const DeploymentDetails: React.FC = () => {
                 : isApiAvailable() ? 'Re-Run Pipeline' : 'Simulate Push Webhook'}
             </button>}
 
-            {deployment.provider !== 'render' && deployment.status === 'failed' && stableTarget && (
+            {writable && deployment.provider !== 'render' && deployment.status === 'failed' && stableTarget && (
               <button
                 onClick={() => setShowRollbackModal(true)}
                 className="portal-secondary hover:bg-dark-700 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5"
@@ -191,7 +194,7 @@ export const DeploymentDetails: React.FC = () => {
               </button>
             )}
 
-            <button
+            <button hidden={project?.ownerId !== user?.id}
               onClick={() => setShowShare(true)}
               className="portal-secondary hover:bg-dark-700 font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5"
             >

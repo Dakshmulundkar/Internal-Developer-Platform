@@ -1,3 +1,4 @@
+import { projectRole } from '../lib/projectRole';
 import { SourceIcon } from '../components/PluginIcon';
 import React, { useState, useEffect, useRef } from 'react';
 import { usePlatform } from '../context/PlatformContext';
@@ -122,14 +123,9 @@ export const Incidents: React.FC = () => {
   const {
     incidents, deployments, monitoringAlerts, navigateTo,
     addComment, resolveIncident, updateIncident, user,
-    activeIncidentId, teamMembers, projects, activeProjectId,
+    activeIncidentId, teamMembers, projects,
     loadIncidentDetail, ignoreIncident, submitIncidentFeedback,
   } = usePlatform();
-
-  // Role-based enforcement — find the current user's role in the active project
-  const userProjectRole = teamMembers.find(
-    tm => tm.projectId === (activeProjectId || projects[0]?.id) && tm.userId === user?.id
-  )?.role ?? 'admin';
 
   // Task 5a — State
   const [listTab, setListTab] = useState<ListTab>('all');
@@ -213,16 +209,9 @@ export const Incidents: React.FC = () => {
 
   const selectedIncident = incidents.find(i => i.id === selectedId);
 
-  // Assign is admin-only, scoped to the ticket's own project (solo users default to admin,
-  // matching userProjectRole above).
-  const incidentMembers = selectedIncident
-    ? teamMembers.filter(tm => tm.projectId === selectedIncident.projectId)
-    : [];
-  const isAdminForIncident = selectedIncident
-    ? (teamMembers.find(
-        tm => tm.projectId === selectedIncident.projectId && tm.userId === user?.id
-      )?.role ?? 'admin') === 'admin'
-    : false;
+  const userProjectRole = projectRole(projects.find(p => p.id === selectedIncident?.projectId), teamMembers, user?.id);
+  const incidentMembers = teamMembers.filter(tm => tm.projectId === selectedIncident?.projectId && tm.status === 'accepted');
+  const isAdminForIncident = userProjectRole === 'admin';
 
   const deployment = selectedIncident?.deploymentId
     ? deployments.find(d => d.id === selectedIncident.deploymentId)
@@ -899,7 +888,7 @@ export const Incidents: React.FC = () => {
                   setFeedbackSubmitted(true);
                   setFeedbackComment('');
                 }}
-                disabled={feedbackIsReal === null}
+                disabled={userProjectRole === 'viewer' || feedbackIsReal === null}
                 className="portal-primary font-medium text-xs px-4 py-2 rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Submit
@@ -1027,7 +1016,7 @@ export const Incidents: React.FC = () => {
               </span>
               {userProjectRole === 'viewer' && (
                 <p className="text-[10px] text-zinc-500 mt-2 flex items-center gap-1">
-                  <span className="text-amber-400 font-mono">viewer</span> — read-only access
+                  <span className="text-amber-400 font-mono">viewer</span> — view and comment
                 </p>
               )}
             </div>

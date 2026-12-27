@@ -10,7 +10,7 @@ import type { Project, DeploymentStatus } from '../types/platform';
 import { repositoryLabel } from '../lib/registration';
 
 export const Projects: React.FC = () => {
-  const { projects, navigateTo, deployments, pluginInstallations, deleteProject, theme } = usePlatform();
+  const { user, projects, navigateTo, deployments, pluginInstallations, deleteProject, theme } = usePlatform();
   const [searchTerm, setSearchTerm] = useState('');
   const [providerFilter, setProviderFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -227,7 +227,7 @@ export const Projects: React.FC = () => {
                   <div className="flex items-center gap-2 shrink-0">
                     {getStatusBadge(project.status)}
                     {/* 3-dot menu */}
-                    <div className="relative" ref={openMenuId === project.id ? menuRef : null}>
+                    <div hidden={project.ownerId !== user?.id} className="relative" ref={openMenuId === project.id ? menuRef : null}>
                       <button
                         onClick={(e) => handleMenuToggle(e, project.id)}
                         className={`p-1 rounded-md transition-colors ${theme === 'light' ? 'text-zinc-400 hover:bg-black/[0.06] hover:text-zinc-700' : 'text-zinc-500 hover:bg-white/10 hover:text-zinc-300'}`}

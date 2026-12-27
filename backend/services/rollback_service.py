@@ -24,22 +24,21 @@ _LEGACY_PROVIDER_IDS = {
 }
 
 
-def _resolve_provider_token(provider: str, user_id: str) -> str:
+def _resolve_provider_token(provider: str, user_id: str, project_id: str) -> str:
     """Return a usable (decrypted) provider token, or '' when none is stored."""
     from services.plugins import crypto
 
     ids = _LEGACY_PROVIDER_IDS.get(provider or "", ())
     token = ""
-    if provider == "vercel":
-        token = getattr(settings, "VERCEL_API_TOKEN", "") or ""
-    elif provider == "netlify":
-        token = getattr(settings, "NETLIFY_API_TOKEN", "") or ""
-    if not token and ids:
+    if ids:
         try:
             pi_res = supabase.table("plugin_installations").select(
-                "api_key_encrypted").eq("installed_by", user_id).in_("plugin_id", list(ids)).limit(1).execute()
-            if pi_res.data:
-                token = crypto.decrypt_key(pi_res.data[0].get("api_key_encrypted")) or ""
+                "api_key_encrypted,enabled_for_projects").eq("installed_by", user_id).eq(
+                    "status", "connected").in_("plugin_id", list(ids)).execute()
+            for row in pi_res.data or []:
+                if project_id in (row.get("enabled_for_projects") or []):
+                    token = crypto.decrypt_key(row.get("api_key_encrypted")) or ""
+                    break
         except Exception as exc:
             logger.debug("Provider token lookup failed: %s", exc)
     if not token or "••••" in token:
@@ -70,7 +69,7 @@ async def execute_rollback(project_id: str, target_deployment_id: str, user_id: 
         except render.RenderError as exc:
             raise RollbackError(str(exc)) from exc
     else:
-        token = _resolve_provider_token(provider, user_id)
+        token = _resolve_provider_token(provider, user_id, project_id)
         # Find or resolve deployment
         deployment = None
         if is_valid_uuid(target_deployment_id):
@@ -167,7 +166,8 @@ async def execute_rollback(project_id: str, target_deployment_id: str, user_id: 
                     endpoint = f"https://api.netlify.com/api/v1/sites/{project['netlify_site_id']}/deploys/{provider_deployment_id}/restore"
                 else:
                     raise RollbackError("Configure the provider deployment target first.")
-                response = await client.post(endpoint, headers={"Authorization": f"Bearer {token}"})
+                params = {"teamId": project["vercel_team_id"]} if provider == "vercel" and project.get("vercel_team_id") else {}
+                response = await client.post(endpoint, params=params, headers={"Authorization": f"Bearer {token}"})
                 if not response.is_success:
                     raise RollbackError(f"{provider} rejected the rollback (HTTP {response.status_code}).")
                 logs.append({"step": "Provider accepted the request", "timestamp": now})
@@ -299,12 +299,13 @@ async def provider_state(op):
         return "in_progress"
     dep = supabase.table("deployments").select("*").eq("id", op["target_deployment_id"]).single().execute().data
     expected = dep.get("external_event_id") or dep.get("version")
-    token = _resolve_provider_token(provider, op["initiated_by"])
+    token = _resolve_provider_token(provider, op["initiated_by"], op["project_id"])
     if not token or not expected:
         return "in_progress"
     async with httpx.AsyncClient(timeout=12, headers={"Authorization": f"Bearer {token}"}) as client:
         if provider == "vercel":
-            response = await client.get(f"https://api.vercel.com/v9/projects/{project['vercel_project_id']}")
+            response = await client.get(f"https://api.vercel.com/v9/projects/{project['vercel_project_id']}",
+                                        params={"teamId": project["vercel_team_id"]} if project.get("vercel_team_id") else {})
             active = ((response.raise_for_status().json().get("targets") or {}).get("production") or {})
         elif provider == "netlify":
             response = await client.get(f"https://api.netlify.com/api/v1/sites/{project['netlify_site_id']}")

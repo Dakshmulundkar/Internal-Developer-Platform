@@ -34,8 +34,8 @@ def _validate_enabled_projects(user_id: str, project_ids: List[str]) -> List[str
     """Restrict enabled_for_projects to projects the user can actually access."""
     if not project_ids:
         return []
-    from dependencies import get_user_project_ids
-    allowed = set(get_user_project_ids(user_id))
+    allowed = {p["id"] for p in supabase.table("projects").select("id")
+               .eq("owner_id", user_id).in_("id", project_ids).execute().data or []}
     return [p for p in project_ids if p in allowed]
 
 
@@ -137,6 +137,14 @@ async def _verify(ctx):
     if not ctx.token and ctx.plugin_id not in {"plugin-gcp", "plugin-kubernetes", "plugin-discord", "plugin-prometheus"}:
         return False, "Enter a credential or connect with the provider first."
     try:
+        if ctx.plugin_id in ("plugin-vercel", "plugin-netlify"):
+            import httpx
+            from services.registration import Discovery
+            host = ctx.plugin_id.removeprefix("plugin-")
+            async with httpx.AsyncClient(timeout=12) as client:
+                discovery = Discovery(client, {host: ("", ctx.token, "")})
+                result = await discovery.catalog(host)
+            return True, f"Connected. Found {len(result['services'])} GitHub-linked services on the first page."
         result = await get_adapter(ctx.plugin_id).test(ctx)
         message = result.message
         if not result.success and ("https://" in message or "http://" in message or len(message) > 220):
@@ -145,6 +153,8 @@ async def _verify(ctx):
             if value:
                 message = message.replace(str(value), "[hidden]")
         return result.success, message
+    except HTTPException as exc:
+        return False, str(exc.detail)
     except Exception:
         return False, "Provider unavailable. Check the connection details and try again."
 
@@ -170,6 +180,9 @@ async def _save(row, body, user_id):
         ids = await run_in_threadpool(_validate_enabled_projects, user_id, body.enabled_for_projects)
         if set(ids) != set(body.enabled_for_projects):
             raise HTTPException(403, "Project access changed. Refresh your project selection.")
+        if ids and ctx.plugin_id in ("plugin-vercel", "plugin-netlify"):
+            from services.host_binding import verify_projects
+            await verify_projects(ctx.plugin_id.removeprefix("plugin-"), ctx.token, user_id, ids)
         if ctx.plugin_id == "plugin-render" and ids:
             from services import render_releases as render
             selected = await execute_async(supabase.table("projects")

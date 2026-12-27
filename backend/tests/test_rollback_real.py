@@ -106,7 +106,7 @@ def test_idempotency_second_rollback_rejected(monkeypatch):
 
     _tables(monkeypatch, ops=[{"id": "rb-0", "status": "in_progress"}])
     # Token present so it gets past the token gate to the idempotency gate.
-    monkeypatch.setattr(rs, "_resolve_provider_token", lambda provider, uid: "tok")
+    monkeypatch.setattr(rs, "_resolve_provider_token", lambda provider, uid, project_id: "tok")
     # Belt-and-suspenders: no test may touch the network.
     monkeypatch.setattr(httpx, "AsyncClient", _no_network_client())
     with pytest.raises(RollbackError, match="already in progress"):
@@ -136,7 +136,7 @@ def test_provider_api_error_creates_no_row(monkeypatch):
         return FakeTable([])
 
     monkeypatch.setattr(rs.supabase, "table", table)
-    monkeypatch.setattr(rs, "_resolve_provider_token", lambda provider, uid: "tok")
+    monkeypatch.setattr(rs, "_resolve_provider_token", lambda provider, uid, project_id: "tok")
 
     class FakeResp:
         status_code = 403

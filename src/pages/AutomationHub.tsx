@@ -1,3 +1,4 @@
+import { projectRole } from '../lib/projectRole';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { isApiAvailable, api } from '../services/api';
@@ -280,7 +281,8 @@ type TabId = 'rules' | 'tasks';
 interface SchedulerState { available: boolean; running: boolean | null; jobs: number }
 
 export const AutomationHub: React.FC<{ initialTab?: TabId }> = ({ initialTab = 'rules' }) => {
-  const { projects } = usePlatform();
+  const { projects: allProjects, user, teamMembers } = usePlatform();
+  const projects = allProjects.filter(p => projectRole(p, teamMembers, user?.id) !== 'viewer');
 
   const [tab, setTab] = useState<TabId>(initialTab);
   const [view, setView] = useState<'list' | 'composer'>('list');

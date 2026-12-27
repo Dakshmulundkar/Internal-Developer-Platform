@@ -14,16 +14,15 @@ import {
 } from 'lucide-react';
 
 export const PluginConfig: React.FC = () => {
-  const { pluginInstallations, activePluginId, updatePluginConfig, uninstallPlugin, navigateTo, projects, teamMembers, user, activeProjectId } = usePlatform();
+  const { pluginInstallations, activePluginId, updatePluginConfig, uninstallPlugin, navigateTo, projects, user } = usePlatform();
 
   const installation = pluginInstallations.find(p => p.id === activePluginId);
   const definition = installation ? pluginDefinitions.find(d => d.id === installation.pluginId) : null;
 
-  // Role-based enforcement — find the current user's role in the active project
-  const userProjectRole = teamMembers.find(
-    tm => tm.projectId === (activeProjectId || projects[0]?.id) && tm.userId === user?.id
-  )?.role ?? 'admin';
-  const isAdmin = userProjectRole === 'admin';
+  // Installations belong to the signed-in account. Scope projects separately.
+  const isAdmin = Boolean(user?.id);
+
+
 
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState(installation?.baseUrl || '');
@@ -81,6 +80,8 @@ export const PluginConfig: React.FC = () => {
 
   const id = definition.id.replace(/^plugin-/, '');
   const guide = setup[id];
+  const hosting = ['render','vercel','netlify'].includes(id);
+  const eligible = projects.filter(p => p.ownerId === user?.id && (!hosting || p.provider === id));
   const privateFields = ['app_key', 'kubeconfig', 'webhook_url', 'service_account_json'];
   const webhook = guide?.webhook ? apiUrl('/webhooks/' + guide.webhook) : '';
   const working = saving || testState === 'testing';
@@ -122,7 +123,7 @@ export const PluginConfig: React.FC = () => {
       await updatePluginConfig(installation.id, {
         baseUrl: baseUrl.trim(),
         projectSelector: projectSelector.trim(),
-        enabledForProjects: selectedProjects,
+        enabledForProjects: eligible.filter(p => selectedProjects.includes(p.id)).map(p => p.id),
         ...(Object.keys(extraFields).length > 0 ? { configData: extraFields } : {}),
         apiKey: apiKey.trim() || undefined,
       });
@@ -364,8 +365,10 @@ export const PluginConfig: React.FC = () => {
           Enabled for Projects
         </h3>
         <div className="space-y-2">
-          {id === 'render' && <p className="text-xs text-zinc-400">You can save your key first, then import services in Projects. Sync starts when a project is linked.</p>}
-          {projects.filter(p => id !== 'render' || p.provider === 'render').map(p => (
+          {hosting && <p className="text-xs text-zinc-400">Save your token first, then import an existing deployment. For projects you already own, select a matching repository and branch below.</p>}
+          {hosting && (saveSuccess || installation.status === 'connected') &&
+            <button className="portal-secondary" onClick={() => navigateTo('create-project')}>Register or import a service</button>}
+          {eligible.map(p => (
             <label key={p.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-white/[0.02] cursor-pointer transition-all">
               <input type="checkbox" disabled={working} checked={selectedProjects.includes(p.id)}
                 onChange={() => toggleProject(p.id)}

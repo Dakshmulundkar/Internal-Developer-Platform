@@ -5,7 +5,7 @@ import logging
 from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from dependencies import get_current_user, get_user_project_ids
+from dependencies import require_project_write, get_current_user, get_user_project_ids
 from models.ai import AnalysisResponse, AnalyzeRequest
 from services import ai_service
 from database import execute_async, supabase
@@ -15,13 +15,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-async def _assert_incident_access(incident_id: str, user_id: str):
+async def _assert_incident_access(incident_id: str, user_id: str, *, write=False):
     """Raise 404 unless the incident belongs to a project the user is a member of."""
     if not incident_id:
         return
     res = await execute_async(supabase.table("incidents").select("project_id").eq("id", incident_id).single())
     if not res.data or res.data.get("project_id") not in await run_in_threadpool(get_user_project_ids, user_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
+    if write:
+        await run_in_threadpool(require_project_write, user_id, res.data["project_id"])
 
 
 @router.post("/analyze", response_model=AnalysisResponse)
@@ -32,7 +34,7 @@ async def analyze(body: AnalyzeRequest, current_user=Depends(get_current_user)):
     every distinct question gets a fresh LLM response instead of the
     cached generic incident diagnosis.
     """
-    await _assert_incident_access(body.incident_id or "", str(current_user.id))
+    await _assert_incident_access(body.incident_id or "", str(current_user.id), write=True)
     has_user_question = bool(getattr(body, "user_question", None))
 
     # Only use cache for automated/generic diagnoses (no free-form question)

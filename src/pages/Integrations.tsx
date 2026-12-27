@@ -33,7 +33,7 @@ const statusBadge = (status: PluginStatus) => {
 };
 
 export const Integrations: React.FC = () => {
-  const { pluginInstallations, installPlugin, uninstallPlugin, navigateTo, teamMembers, user, activeProjectId, projects } = usePlatform();
+  const { pluginInstallations, installPlugin, uninstallPlugin, navigateTo, user } = usePlatform();
   const [tab, setTab] = useState<'all' | 'installed'>('all');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<PluginCategory | 'all'>('all');
@@ -41,11 +41,10 @@ export const Integrations: React.FC = () => {
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [installError, setInstallError] = useState('');
 
-  // Role-based enforcement — find the current user's role in the active project
-  const userProjectRole = teamMembers.find(
-    tm => tm.projectId === (activeProjectId || projects[0]?.id) && tm.userId === user?.id
-  )?.role ?? 'admin';
-  const isAdmin = userProjectRole === 'admin';
+  // Installations belong to the signed-in account. Scope projects separately.
+  const isAdmin = Boolean(user?.id);
+
+
 
   const handleInstall = async (pluginId: string) => {
     if (installingId) return;

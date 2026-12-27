@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useRef } from 'react';
 import { PlatformProvider, usePlatform } from './context/PlatformContext';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
+import { JoinProject } from './components/ProjectInvites';
 import { InviteBanner } from './components/InviteBanner';
 import { DemoModeBanner } from './components/DemoModeBanner';
 import './workspace.css';
@@ -81,6 +82,7 @@ const AppContent: React.FC = () => {
         <Header onOpenNavigation={() => drawer.current?.showModal()} />
         <DemoModeBanner />
         <InviteBanner />
+        <JoinProject />
         <main key={currentPage} data-page={currentPage}
           className={`workspace-content flex-1 overflow-auto ${currentPage === 'dashboard' ? '' : 'portal-page'}`}>
           <Suspense fallback={<PageLoader />}>

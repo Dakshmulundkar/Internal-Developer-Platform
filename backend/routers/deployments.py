@@ -9,14 +9,11 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 
-from config import settings
 from database import execute_async, select_projected, supabase
-from dependencies import get_current_user, get_user_project_ids
+from dependencies import require_project_write, get_current_user, get_user_project_ids
 from models.deployment import DeploymentResponse
 from pagination import PageLimit, PageOffset, paginate
-from services import vercel_service
 from services.registration import Discovery, credentials, slug
-from services.plugins.crypto import decrypt_key
 from validators import is_valid_uuid
 
 logger = logging.getLogger(__name__)
@@ -102,22 +99,6 @@ def _sync_target(project_id: str, user_id: str):
     return project
 
 
-def _legacy_vercel(project, user_id):
-    # Preserve the original fallback for projects without a linked provider ID.
-    pi_res = supabase.table("plugin_installations").select("*").eq("installed_by", user_id).eq("plugin_id", "vercel").execute()
-    vercel_pi = pi_res.data[0] if pi_res.data else {}
-
-    raw_selector = vercel_pi.get("project_selector") or project.get("vercel_project_id") or project.get("name") or ""
-    clean_selector = raw_selector.replace("https://", "").replace("http://", "").strip().rstrip("/")
-    if clean_selector.endswith(".vercel.app"):
-        clean_selector = clean_selector[:-11]
-
-    token = getattr(settings, "VERCEL_API_TOKEN", "") or decrypt_key(vercel_pi.get("api_key_encrypted")) or ""
-    if "••••" in token:
-        token = ""
-    return clean_selector, token
-
-
 async def _refresh_import(project, uid, ids):
     """Refresh only the selected account and services. Never move another project's events."""
     pid, host = project["id"], project["provider"]
@@ -125,8 +106,6 @@ async def _refresh_import(project, uid, ids):
         raise HTTPException(403, "Only the owner can refresh a connected service.")
     connections = await credentials(uid, project_id=pid)
     if host not in connections:
-        if host == "vercel" and not project.get("vercel_team_id"):
-            return None
         raise HTTPException(409, "Enable the integration for this project before syncing.")
     name = project.get("repo_name") or ""
     repo = slug(name if "/" in name else f"{project.get('repo_owner')}/{name}")
@@ -175,33 +154,26 @@ async def sync_deployments(project_id: str, current_user=Depends(get_current_use
     """Fetch latest deployments from provider and upsert them into Supabase."""
     uid = str(current_user.id)
     project = await run_in_threadpool(_sync_target, project_id, uid)
+    if project.get("owner_id") != uid:
+        raise HTTPException(403, "Only the owner can sync deployments.")
     project_id = project["id"]
     host = project.get("provider")
     ids = project.get("render_service_ids") if host == "render" else [
         sid for sid in [project.get("netlify_site_id" if host == "netlify" else "vercel_project_id")] if sid]
+    if not ids and host in ("vercel", "netlify"):
+        connections = await credentials(uid, project_id=project_id)
+        if host in connections:
+            from services.host_binding import match
+            async with httpx.AsyncClient(timeout=12) as client:
+                field, sid = await match(Discovery(client, connections), host, project)
+            changed = await execute_async(supabase.table("projects").update({field: sid})
+                .eq("id", project_id).eq("owner_id", uid).is_(field, "null"))
+            if not changed.data:
+                raise HTTPException(409, "The project link changed. Refresh before syncing.")
+            ids = [sid]
     if ids:
-        synced = await _refresh_import(project, uid, ids)
-        if synced is not None:
-            return synced
-    if host != "vercel":
-        return {"synced": 0, "deployments": []}
-    clean_selector, token = await run_in_threadpool(_legacy_vercel, project, uid)
-
-    deployments: list = []
-
-    # 1. Attempt Vercel API if token available
-    if token and clean_selector:
-        try:
-            deployments = await vercel_service.fetch_deployments(clean_selector, token)
-        except Exception as exc:
-            logger.warning("Vercel API fetch failed for %s: %s", clean_selector, exc)
-
-    # 2. No fallback fabrication — return whatever the provider actually returned
-    for dep in deployments:
-        dep["project_id"] = project_id
-    synced = await run_in_threadpool(_upsert_deployments, deployments) if deployments else 0
-
-    return {"synced": synced, "deployments": deployments}
+        return await _refresh_import(project, uid, ids)
+    raise HTTPException(409, "Connect the provider and select this project in Integrations before syncing.")
 
 
 def _provider_connected(user_id: str) -> str:
@@ -380,9 +352,7 @@ async def dispatch_build(project_id: str, background_tasks: BackgroundTasks,
     from services.pipeline_file import PipelineFileError, fetch_definition
 
     user_id = str(current_user.id)
-    project_ids = await run_in_threadpool(_user_project_ids, user_id)
-    if project_ids and project_id not in project_ids:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+    await run_in_threadpool(require_project_write, user_id, project_id)
     proj_res = await execute_async(supabase.table("projects").select("*").eq("id", project_id))
     if not proj_res.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")

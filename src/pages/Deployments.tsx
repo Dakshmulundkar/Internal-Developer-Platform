@@ -5,21 +5,28 @@ import { Search, History, RefreshCw } from 'lucide-react';
 import type { DeploymentStatus } from '../types/platform';
 
 export const Deployments: React.FC = () => {
-  const { deployments, navigateTo, projects, syncDeployments, refreshData } = usePlatform();
+  const { user, deployments, navigateTo, projects, syncDeployments, refreshData } = usePlatform();
   const [searchTerm, setSearchTerm] = useState('');
   const [providerFilter, setProviderFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [isSyncing, setIsSyncing] = useState(false);
 
+  const [syncError, setSyncError] = useState('');
+  const [syncProject, setSyncProject] = useState('');
+  const targets = projects.filter(p => p.ownerId === user?.id && (providerFilter === 'all' || p.provider === providerFilter));
+  const targetPid = targets.find(p => p.id === syncProject)?.id || targets[0]?.id;
+
   const handleSync = async () => {
+    setSyncError('');
     setIsSyncing(true);
     try {
-      const targetPid = projects[0]?.id;
       if (targetPid) {
         await syncDeployments(targetPid);
       } else {
         await refreshData();
       }
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message : "Sync failed. Check your provider connection.");
     } finally {
       setIsSyncing(false);
     }
@@ -89,16 +96,21 @@ export const Deployments: React.FC = () => {
           </div>
         </div>
 
+        {targets.length > 1 && <select aria-label="Project to sync" value={targetPid} className="max-w-full p-2 text-xs"
+          onChange={e => setSyncProject(e.target.value)}>
+          {targets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>}
         <button
           onClick={handleSync}
           disabled={isSyncing}
           className="px-3.5 py-2 rounded-lg portal-secondary text-xs font-medium transition-all flex items-center gap-1.5 shrink-0"
         >
           <RefreshCw size={13} className={isSyncing ? 'animate-spin' : ''} />
-          {isSyncing ? 'Syncing...' : 'Sync Deployments'}
+          {isSyncing ? 'Syncing...' : targetPid ? 'Sync Deployments' : 'Refresh'}
         </button>
       </div>
 
+      {syncError && <p role="alert" className="text-sm text-red-400">{syncError}</p>}
       {/* Table List */}
       <div className="portal-panel portal-table">
         <div className="overflow-x-auto">
@@ -130,7 +142,7 @@ export const Deployments: React.FC = () => {
                         className="portal-primary"
                       >
                         <RefreshCw size={12} className={isSyncing ? 'animate-spin' : ''} />
-                        {isSyncing ? 'Syncing...' : 'Sync Deployments'}
+                        {isSyncing ? 'Syncing...' : targetPid ? 'Sync Deployments' : 'Refresh'}
                       </button>
                       <button
                         onClick={() => navigateTo('integrations')}

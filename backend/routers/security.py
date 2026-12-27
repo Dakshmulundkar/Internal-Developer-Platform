@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
 
 from database import supabase
-from dependencies import get_current_user, get_user_project_ids
+from dependencies import require_project_write, get_current_user, get_user_project_ids
 from services.security_service import SecurityTriageService
 from pydantic import BaseModel
 
@@ -101,7 +101,8 @@ async def resolve_incident(
     current_user=Depends(get_current_user),
 ):
     """Resolve a security incident with audit logging."""
-    await run_in_threadpool(_resolve_accessible_incident, incident_id, str(current_user.id))
+    row = await run_in_threadpool(_resolve_accessible_incident, incident_id, str(current_user.id))
+    await run_in_threadpool(require_project_write, str(current_user.id), row["project_id"])
 
     notes = (body or {}).get("resolution_notes")
     service = SecurityTriageService(str(current_user.id))
@@ -129,7 +130,8 @@ async def ignore_incident(
     current_user=Depends(get_current_user),
 ):
     """Ignore a security incident with a validated reason."""
-    await run_in_threadpool(_resolve_accessible_incident, incident_id, str(current_user.id))
+    row = await run_in_threadpool(_resolve_accessible_incident, incident_id, str(current_user.id))
+    await run_in_threadpool(require_project_write, str(current_user.id), row["project_id"])
 
     reason = (body or {}).get("reason")
     if reason not in ["false_positive", "acceptable_risk", "wont_fix"]:
@@ -190,6 +192,7 @@ async def scan_project_now(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     from services.trivy_service import scan_project
 
+    await run_in_threadpool(require_project_write, str(current_user.id), project_id)
     return await scan_project(project_id, image_ref=body.image_ref.strip())
 
 

@@ -1,3 +1,4 @@
+import { projectRole } from '../lib/projectRole';
 import React, { useState, useEffect, useRef } from 'react';
 import { isApiAvailable, api, type RenderTarget } from '../services/api';
 import { usePlatform } from '../context/PlatformContext';
@@ -27,10 +28,7 @@ export const RollbackRecovery: React.FC = () => {
   const [rollbackError, setRollbackError] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const userProjectRole = teamMembers.find(
-    (tm) => tm.projectId === (selectedProjId || projects[0]?.id) && tm.userId === user?.id
-  )?.role ?? 'admin';
-  
+  const userProjectRole = projectRole(projects.find(p => p.id === selectedProjId), teamMembers, user?.id);
   const isRender = projects.find(p => p.id === selectedProjId)?.provider === 'render';
   const [targets, setTargets] = useState<RenderTarget[]>([]);
   const [loadingTargets, setLoadingTargets] = useState(false);

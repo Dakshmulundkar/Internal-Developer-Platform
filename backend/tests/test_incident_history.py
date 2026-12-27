@@ -71,6 +71,7 @@ class FakeTable:
             return R([row])
 
         src = {
+            "projects": [{"id": "p1", "owner_id": "u1"}],
             "incidents": self.db.incidents,
             "incident_comments": self.db.comments,
             "incident_timeline": self.db.timeline,

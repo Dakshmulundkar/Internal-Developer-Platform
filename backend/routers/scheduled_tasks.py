@@ -7,7 +7,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from database import execute_async, supabase
-from dependencies import get_current_user, get_user_project_ids
+from dependencies import require_project_write, get_current_user, get_user_project_ids
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -61,8 +61,8 @@ def create_task(body: ScheduledTaskIn, current_user=Depends(get_current_user)):
     if body.task_type not in _TASK_TYPES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid task_type. Must be one of: {sorted(_TASK_TYPES)}")
 
-    if body.project_id and body.project_id not in get_user_project_ids(user_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if body.project_id:
+        require_project_write(user_id, body.project_id)
 
     # Validate cron expression format (5 or 6 space-separated fields).
     parts = body.cron_expression.strip().split()
@@ -89,14 +89,16 @@ def update_task(task_id: str, body: ScheduledTaskUpdate, current_user=Depends(ge
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
     if str(task.data[0].get("owner_id")) != user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if task.data[0].get("project_id"):
+        require_project_write(user_id, task.data[0]["project_id"])
 
     data = {k: v for k, v in body.model_dump(exclude_none=True).items()}
     if "cron_expression" in data:
         parts = data["cron_expression"].strip().split()
         if len(parts) not in (5, 6):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="cron_expression must have 5 or 6 fields")
-    if "project_id" in data and data["project_id"] and data["project_id"] not in get_user_project_ids(user_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if data.get("project_id"):
+        require_project_write(user_id, data["project_id"])
 
     res = supabase.table("scheduled_tasks").update(data).eq("id", task_id).execute()
     return res.data[0] if res.data else {"success": True}
@@ -111,6 +113,8 @@ def delete_task(task_id: str, current_user=Depends(get_current_user)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
     if str(task.data[0].get("owner_id")) != user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if task.data[0].get("project_id"):
+        require_project_write(user_id, task.data[0]["project_id"])
     supabase.table("scheduled_tasks").delete().eq("id", task_id).execute()
     return {"deleted": True, "id": task_id}
 
@@ -126,6 +130,8 @@ async def run_task_now(task_id: str, current_user=Depends(get_current_user)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
     if str(task.data[0].get("owner_id")) != user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if task.data[0].get("project_id"):
+        require_project_write(user_id, task.data[0]["project_id"])
 
     outcome = await _run_task(task.data[0])
     from services.scheduler_service import _record_run

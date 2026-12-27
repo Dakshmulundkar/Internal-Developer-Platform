@@ -1,3 +1,4 @@
+import { projectRole } from '../lib/projectRole';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { timeAgo } from '../hooks/useDragReorder';
@@ -453,8 +454,10 @@ function BuildRow({ deployment, projectBusy, incidentsCount, alertsCount, rollba
   onRollback: () => void;
   onRestart: () => void;
 }) {
-  const canRollback = deployment.status === 'failed';
-  const canRestart = deployment.status === 'failed' || deployment.status === 'canceled' || deployment.status === 'rolled_back';
+  const { projects, teamMembers, user } = usePlatform();
+  const writable = projectRole(projects.find(p => p.id === deployment.projectId), teamMembers, user?.id) !== 'viewer';
+  const canRollback = writable && deployment.status === 'failed';
+  const canRestart = writable && (deployment.status === 'failed' || deployment.status === 'canceled' || deployment.status === 'rolled_back');
 
   return (
     <div className={`portal-panel overflow-hidden transition-all ${
@@ -569,10 +572,11 @@ function BuildRow({ deployment, projectBusy, incidentsCount, alertsCount, rollba
 
 export const PipelineCenter: React.FC = () => {
   const {
-    projects, deployments, rollbackOperations, refreshData, incidents, securityIncidents,
+    user, teamMembers, projects, deployments, rollbackOperations, refreshData, incidents, securityIncidents,
     monitoringAlerts,
   } = usePlatform();
 
+  const buildable = projects.filter(p => projectRole(p, teamMembers, user?.id) !== 'viewer');
   const [filters, setFilters] = useState<{ q: string; status: string; platform: string }>({ q: '', status: 'all', platform: 'all' });
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [shown, setShown] = useState(20);
@@ -803,7 +807,7 @@ export const PipelineCenter: React.FC = () => {
           {/* New build dropdown */}
           <div className="relative" ref={dropdownRef}>
             <button
-              onClick={() => { if (projects.length === 0) showToast('error', 'Register a service first to dispatch builds.'); else setNewBuildOpen(o => !o); }}
+              onClick={() => { if (!buildable.length) showToast('error', 'Builds require developer access to a project.'); else setNewBuildOpen(o => !o); }}
               className="portal-primary font-medium py-2 px-4 rounded-lg text-xs transition-all flex items-center gap-1.5"
             >
               <Plus size={13} /> New Build <ChevronDown size={12} />
@@ -813,7 +817,7 @@ export const PipelineCenter: React.FC = () => {
                 <div className="px-3 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
                   Build now — select service
                 </div>
-                {projects.map(p => (
+                {buildable.map(p => (
                   <button
                     key={p.id}
                     onClick={() => handleBuildNow(p)}

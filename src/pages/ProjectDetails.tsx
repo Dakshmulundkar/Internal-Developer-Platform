@@ -1,3 +1,5 @@
+import { projectRole } from '../lib/projectRole';
+import { InviteLinks } from '../components/ProjectInvites';
 import { SourceIcon } from '../components/PluginIcon';
 import { alertStatusLabel } from '../lib/monitoringAlerts';
 import { SiGithub, SiSentry } from 'react-icons/si';
@@ -45,7 +47,7 @@ const roleBadge = (role: ProjectRole) => {
 export const ProjectDetails: React.FC = () => {
   const {
     activeProjectId, projects, deployments, incidents, navigateTo,
-    monitoringAlerts, teamMembers, addTeamMember, removeTeamMember,
+    monitoringAlerts, teamMembers, removeTeamMember,
     updateTeamMemberRole, user, sentryIssues, pluginInstallations
   } = usePlatform();
 
@@ -53,9 +55,6 @@ export const ProjectDetails: React.FC = () => {
   const [expandedIssueId, setExpandedIssueId] = useState<string | null>(null);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showShare, setShowShare] = useState(false);
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState<ProjectRole>('developer');
-
   const project = projects.find((p: any) => p.id === activeProjectId);
 
   if (!project) {
@@ -85,7 +84,9 @@ export const ProjectDetails: React.FC = () => {
   const projectIncidents = incidents.filter((i: any) => i.projectId === project.id);
   const projectAlerts = monitoringAlerts.filter((a: any) => a.projectId === project.id);
   const projectSentryIssues = (sentryIssues || []).filter((i: any) => i.projectId === project.id);
-  const projectTeam = teamMembers.filter((tm: any) => tm.projectId === project.id);
+  const isOwner = project?.ownerId === user?.id;
+  const canManage = projectRole(project, teamMembers, user?.id) === 'admin';
+  const projectTeam = teamMembers.filter((tm: any) => tm.projectId === project.id && tm.status !== 'declined');
 
   const getStatusIndicator = (status: DeploymentStatus) => {
     switch (status) {
@@ -146,7 +147,7 @@ export const ProjectDetails: React.FC = () => {
         </div>
         <div className="flex items-center gap-3">
           {getStatusIndicator(project.status)}
-          <button
+          <button hidden={!isOwner}
             onClick={() => setShowShare(true)}
             className="flex items-center gap-1.5 portal-secondary text-xs font-medium px-3 py-1.5 rounded-md transition-all hover:bg-dark-700"
           >
@@ -469,10 +470,10 @@ export const ProjectDetails: React.FC = () => {
               Team Members
               <span className="ml-2 text-[10px] font-mono bg-white/5 text-zinc-400 border border-white/[0.06] px-1.5 py-0.5 rounded">{projectTeam.length}</span>
             </h4>
-            {user?.role === 'admin' && (
+            {canManage && (
               <button onClick={() => setShowInviteModal(true)}
                 className="portal-primary font-medium py-1.5 px-3 rounded text-xs flex items-center gap-1.5">
-                <Plus size={12} />Invite Member
+                <Plus size={12} />Invite by link
               </button>
             )}
           </div>
@@ -495,7 +496,7 @@ export const ProjectDetails: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-white/[0.06]">
                 {projectTeam.map((tm: any) => {
-                  const isOwn = tm.userId === user?.id;
+                  const isOwn = tm.userId === user?.id || tm.userId === project.ownerId;
                   const initials = tm.name.split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase();
                   return (
                     <tr key={tm.id} className="hover:bg-white/[0.02] transition-colors">
@@ -509,12 +510,12 @@ export const ProjectDetails: React.FC = () => {
                       </td>
                       <td className="py-3 text-zinc-500 font-mono text-[10px]">{tm.email}</td>
                       <td className="py-3">
-                        {user?.role === 'admin' && !isOwn ? (
+                        {canManage && !isOwn && (isOwner || tm.role !== 'admin') ? (
                           <select aria-label={`Role for ${tm.name}`} value={tm.role} onChange={e => updateTeamMemberRole(tm.id, e.target.value as ProjectRole)}
                             className="bg-black/30 border border-white/[0.06] text-zinc-300 text-[10px] rounded p-0.5 focus:outline-none">
                             <option value="viewer">viewer</option>
                             <option value="developer">developer</option>
-                            <option value="admin">admin</option>
+                            {isOwner && <option value="admin">admin</option>}
                           </select>
                         ) : (
                           <span className={roleBadge(tm.role)}>{tm.role}</span>
@@ -522,7 +523,7 @@ export const ProjectDetails: React.FC = () => {
                       </td>
                       <td className="py-3 text-zinc-500 font-mono text-[10px]"><span className="team-since">Since </span>{new Date(tm.addedAt).toLocaleDateString()}</td>
                       <td className="py-3 text-right">
-                        {user?.role === 'admin' && !isOwn && (
+                        {canManage && !isOwn && (isOwner || tm.role !== 'admin') && (
                           <button aria-label={`Remove ${tm.name} from project`} onClick={() => { if (window.confirm(`Remove ${tm.name} from the project?`)) removeTeamMember(tm.id); }}
                             className="text-zinc-600 hover:text-red-400 transition-colors">
                             <X size={14} />
@@ -538,7 +539,7 @@ export const ProjectDetails: React.FC = () => {
 
           {/* Role footnote */}
           <div className="mt-4 pt-3 border-t border-white/[0.06] text-[10px] text-zinc-600 space-y-0.5">
-            <p><span className="text-zinc-400 font-semibold">viewer</span> — read-only access to all pages</p>
+            <p><span className="text-zinc-400 font-semibold">viewer</span> — view this project and leave comments</p>
             <p><span className="text-zinc-400 font-semibold">developer</span> — can comment and resolve incidents</p>
             <p><span className="text-zinc-400 font-semibold">admin</span> — full access including rollback, plugin config, and team management</p>
           </div>
@@ -546,55 +547,8 @@ export const ProjectDetails: React.FC = () => {
       )}
 
       {/* Invite Modal */}
-      {showInviteModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-dark-950 border border-white/[0.06] rounded-xl p-4 sm:p-6 w-full max-w-sm max-h-[90dvh] overflow-y-auto shadow-2xl space-y-4">
-            <div className="flex justify-between items-center">
-              <h3 className="text-sm font-semibold text-white">Invite Team Member</h3>
-              <button onClick={() => { setShowInviteModal(false); setInviteEmail(''); setInviteRole('developer'); }}
-                className="text-zinc-500 hover:text-zinc-300"><X size={16} /></button>
-            </div>
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold text-zinc-400 mb-1.5">Email Address</label>
-                <input type="email" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)}
-                  placeholder="developer@company.com"
-                  className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md p-2.5 font-mono" />
-              </div>
-              <div>
-                <label className="block font-semibold text-zinc-400 mb-1.5">Role</label>
-                <select value={inviteRole} onChange={e => setInviteRole(e.target.value as ProjectRole)}
-                  className="w-full bg-black/30 border border-white/[0.06] text-zinc-300 focus:outline-none rounded-md p-2.5">
-                  <option value="viewer">viewer — read-only</option>
-                  <option value="developer">developer — can resolve incidents</option>
-                  <option value="admin">admin — full access</option>
-                </select>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-white/[0.06]">
-              <button onClick={() => { setShowInviteModal(false); setInviteEmail(''); }}
-                className="px-3 py-1.5 bg-dark-800 border border-white/[0.06] text-zinc-300 rounded text-xs">Cancel</button>
-              <button
-                onClick={() => {
-                  if (!inviteEmail.trim()) return;
-                  addTeamMember({
-                    userId: 'u_' + Math.random().toString(36).substr(2, 6),
-                    name: inviteEmail.split('@')[0].charAt(0).toUpperCase() + inviteEmail.split('@')[0].slice(1),
-                    email: inviteEmail,
-                    role: inviteRole,
-                    projectId: project.id,
-                  });
-                  setShowInviteModal(false);
-                  setInviteEmail('');
-                  setInviteRole('developer');
-                }}
-                className="px-3 py-1.5 portal-primary rounded text-xs font-medium">
-                Send Invite
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {showInviteModal && project && canManage &&
+        <InviteLinks key={project.id} projectId={project.id} name={project.name} close={() => setShowInviteModal(false)}/>}
     </div>
   );
 };

@@ -59,26 +59,35 @@ async def _notify_mentioned(mentioned: list[str], entity_type: str, entity_id: s
     """Look up users by name/email and send them notifications."""
     if not mentioned:
         return
-    for username in mentioned:
-        # Try to match a user by email prefix or name
-        user_res = await execute_async(supabase.table("auth.users").select("id,email").ilike("email", f"{username}%"))
-        if not user_res.data:
-            user_res = await execute_async(supabase.table("auth.users").select("id,email").ilike("email", f"%{username}@%"))
-        if not user_res.data:
+    try:
+        pid = entity_id
+        if entity_type != "project":
+            parent = await execute_async(supabase.table(("deployments" if entity_type == "deployment" else "rollback_operations")).select("project_id")
+                                         .eq("id", entity_id).single())
+            pid = parent.data["project_id"]
+        members = (await execute_async(supabase.table("team_members").select("user_id,email,name")
+                    .eq("project_id", pid).eq("status", "accepted"))).data
+    except Exception:
+        logger.warning("Mention lookup unavailable")
+        return
+    handles = {name.lower() for name in mentioned}
+    for member in members or []:
+        uid = member.get("user_id")
+        if not uid or str(uid) == requester_id:
             continue
-        target_user = user_res.data[0]
-        if str(target_user["id"]) == requester_id:
+        if not handles.intersection({(member.get("email") or "").split("@")[0].lower(),
+                                     (member.get("name") or "").lower()}):
             continue
         try:
             from services.notification_service import create_notification
             await create_notification(
-                user_id=str(target_user["id"]),
+                user_id=str(uid),
                 title=f"Mentioned by {by_name}",
                 message=f"{by_name} mentioned you in a {entity_type} comment: {content[:80]}",
                 type="mention",
             )
         except Exception as exc:
-            logger.warning("Mention notification failed for %s: %s", username, exc)
+            logger.warning("Mention notification failed for %s: %s", uid, exc)
 
 
 class CommentCreate(BaseModel):
@@ -162,12 +171,12 @@ def edit_comment(
     current_user=Depends(get_current_user),
 ):
     """Edit an existing comment."""
-    table, _ = _table_for(entity_type, entity_id, str(current_user.id))
+    table, fkey = _table_for(entity_type, entity_id, str(current_user.id))
     res = supabase.table(table).update({
         "content": body.content,
         "edited": True,
         "edited_at": datetime.now(timezone.utc).isoformat(),
-    }).eq("id", comment_id).eq("user_id", str(current_user.id)).execute()
+    }).eq("id", comment_id).eq(fkey, entity_id).eq("user_id", str(current_user.id)).execute()
     if not res.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found or not yours")
     return res.data[0]
@@ -181,10 +190,10 @@ def delete_comment(
     current_user=Depends(get_current_user),
 ):
     """Delete a comment (author only)."""
-    table, _ = _table_for(entity_type, entity_id, str(current_user.id))
+    table, fkey = _table_for(entity_type, entity_id, str(current_user.id))
 
     # Allow deletion by comment author
-    res = supabase.table(table).delete().eq("id", comment_id).eq("user_id", str(current_user.id)).execute()
+    res = supabase.table(table).delete().eq("id", comment_id).eq(fkey, entity_id).eq("user_id", str(current_user.id)).execute()
     if not res.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found or not yours")
     return {"deleted": True, "id": comment_id}

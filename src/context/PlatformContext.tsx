@@ -149,7 +149,6 @@ interface PlatformContextProps {
 
   // Team Management
   teamMembers: TeamMember[];
-  addTeamMember: (member: Omit<TeamMember, 'id' | 'addedAt' | 'addedBy'>) => void;
   removeTeamMember: (memberId: string) => void;
   updateTeamMemberRole: (memberId: string, role: ProjectRole) => void;
   acceptTeamInvite: (teamMemberId: string, notificationId: string, inviteToken?: string) => Promise<void>;
@@ -206,47 +205,47 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   });
 
   const [projects, setProjects] = useState<Project[]>(() => {
-    const saved = storageGet('idp_projects');
+    const saved = isApiAvailable() ? null : storageGet('idp_projects');
     return saved ? JSON.parse(saved) : [];
   });
 
   const [deployments, setDeployments] = useState<Deployment[]>(() => {
-    const saved = storageGet('idp_deployments');
+    const saved = isApiAvailable() ? null : storageGet('idp_deployments');
     return saved ? JSON.parse(saved) : [];
   });
 
   const [incidents, setIncidents] = useState<Incident[]>(() => {
-    const saved = storageGet('idp_incidents');
+    const saved = isApiAvailable() ? null : storageGet('idp_incidents');
     return saved ? JSON.parse(saved) : [];
   });
 
   const [securityIncidents, setSecurityIncidents] = useState<Incident[]>(() => {
-    const saved = storageGet('idp_security_incidents');
+    const saved = isApiAvailable() ? null : storageGet('idp_security_incidents');
     return saved ? JSON.parse(saved) : [];
   });
 
   const [rollbackOperations, setRollbackOperations] = useState<RollbackOperation[]>(() => {
-    const saved = storageGet('idp_rollbacks');
+    const saved = isApiAvailable() ? null : storageGet('idp_rollbacks');
     return saved ? JSON.parse(saved) : [];
   });
 
   const [notifications, setNotifications] = useState<Notification[]>(() => {
-    const saved = storageGet('idp_notifications');
+    const saved = isApiAvailable() ? null : storageGet('idp_notifications');
     return saved ? JSON.parse(saved) : [];
   });
 
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => {
-    const saved = storageGet('idp_audit');
+    const saved = isApiAvailable() ? null : storageGet('idp_audit');
     return saved ? JSON.parse(saved) : [];
   });
 
   const [pluginInstallations, setPluginInstallations] = useState<PluginInstallation[]>(() => {
-    const saved = storageGet('idp_plugins');
+    const saved = isApiAvailable() ? null : storageGet('idp_plugins');
     return saved ? JSON.parse(saved) : [];
   });
 
   const [monitoringAlerts, setMonitoringAlerts] = useState<MonitoringAlert[]>(() => {
-    const saved = storageGet('idp_alerts');
+    const saved = isApiAvailable() ? null : storageGet('idp_alerts');
     return saved ? JSON.parse(saved) : [];
   });
 
@@ -260,7 +259,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [sentryIssues] = useState<SentryIssue[]>(() => []);
 
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(() => {
-    const saved = storageGet('idp_team');
+    const saved = isApiAvailable() ? null : storageGet('idp_team');
     return saved ? JSON.parse(saved) : [];
   });
 
@@ -419,6 +418,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     const t = setTimeout(() => {
       storageSet('idp_user', JSON.stringify(user));
+      storageSet('idp_page', currentPage);
+      if (isApiAvailable()) return;
       storageSet('idp_projects', JSON.stringify(projects));
       storageSet('idp_deployments', JSON.stringify(deployments));
       storageSet('idp_incidents', JSON.stringify(incidents));
@@ -429,7 +430,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       storageSet('idp_plugins', JSON.stringify(pluginInstallations));
       storageSet('idp_alerts', JSON.stringify(monitoringAlerts));
       storageSet('idp_team', JSON.stringify(teamMembers));
-      storageSet('idp_page', currentPage);
     }, 500); // debounce: only write after 500ms of no changes
     return () => clearTimeout(t);
   }, [user, projects, deployments, incidents, securityIncidents, rollbackOperations, notifications, auditLogs, pluginInstallations, monitoringAlerts, teamMembers, currentPage]);
@@ -594,7 +594,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     email: (r.email as string) || '',
     role: ((r.role as string) || 'viewer') as ProjectRole,
     projectId: (r.project_id as string) || '',
-    addedAt: (r.created_at as string) || new Date().toISOString(),
+    addedAt: (r.added_at as string) || (r.created_at as string) || new Date().toISOString(),
     addedBy: (r.added_by as string) || '',
     status: (r.status as TeamMember['status']) || 'accepted',
     inviteToken: (r.invite_token as string) || undefined,
@@ -707,7 +707,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         projectId: (r.project_id as string) || '',
         projectName: (r.project_name as string) || '',
         status: 'invited' as const,
-        addedAt: (r.created_at as string) || (r.added_at as string) || new Date().toISOString(),
+        addedAt: (r.added_at as string) || (r.created_at as string) || (r.added_at as string) || new Date().toISOString(),
         addedBy: '',
         inviteToken: (r.invite_token as string) || '',
         inviteExpiresAt: (r.invite_expires_at as string) || '',
@@ -724,7 +724,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       await api.deployments.sync(projectId);
       await refreshData();
     } catch (err) {
-      console.error('[deployments] sync failed:', err);
+      throw err;
     }
   };
 
@@ -1053,29 +1053,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setUser(apiUser);
 
           try {
-            const setup = await api.auth.githubSetup(email);
-            if (setup.repos && setup.repos.length > 0) {
-              const existingNames = new Set((projects as Array<{repoName: string}>).map(p => p.repoName));
-              const newProjects = setup.repos
-                .filter(r => !existingNames.has(r.name))
-                .slice(0, 20)
-                .map(r => ({
-                  id: 'gh_' + r.id,
-                  name: r.name,
-                  description: r.description || `GitHub repo: ${r.full_name}`,
-                  repoOwner: r.owner,
-                  repoName: r.name,
-                  branch: r.default_branch,
-                  provider: 'vercel' as const,
-                  environment: 'production' as const,
-                  status: 'queued' as const,
-                  createdAt: r.pushed_at || new Date().toISOString(),
-                  ownerId: apiUser.id,
-                }));
-              if (newProjects.length > 0) {
-                setProjects(prev => [...newProjects, ...prev]);
-              }
-            }
+            await api.auth.githubSetup(email);
           } catch {
             // Setup is best-effort — login still succeeds
           }
@@ -1146,6 +1124,10 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     invalidateReads();
     refreshVersion.current++;
 
+    setProjects([]); setTeamMembers([]); setDeployments([]); setIncidents([]);
+    setMonitoringAlerts([]); setRollbackOperations([]); setSecurityIncidents([]);
+    setPluginInstallations([]); setNotifications([]); setPendingInvites([]); setAuditLogs([]);
+    setActiveProjectId(null); setActiveDeploymentId(null); setActiveIncidentId(null);
     // Clear JWT
     storageRemove('idp_jwt');
     storageRemove('idp_refresh_token');
@@ -1808,77 +1790,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   // Team Management Actions
-  const addTeamMember = async (member: Omit<TeamMember, 'id' | 'addedAt' | 'addedBy'>) => {
-    if (!user) return;
-
-    if (isApiAvailable()) {
-      try {
-        const remote = await api.team.add({
-          project_id: member.projectId,
-          email: member.email,
-          role: member.role,
-          name: member.name,
-        });
-        const mapped = mapRemoteTeamMember(remote as Record<string, unknown>);
-        setTeamMembers(prev => {
-          const next = prev.filter(tm => tm.email !== member.email || tm.projectId !== member.projectId);
-          return [...next, mapped];
-        });
-
-        // Create invite notification so the invited user sees it in their inbox
-        const project = projects.find(p => p.id === member.projectId);
-        const inviteNotification: Notification = {
-          id: 'n_' + Math.random().toString(36).substr(2, 9),
-          title: 'Team Invitation',
-          message: `${user.name} invited you to join "${project?.name || 'a project'}" as ${member.role}.`,
-          type: 'team_invite',
-          projectId: member.projectId,
-          teamMemberId: mapped.id,
-          read: false,
-          createdAt: new Date().toISOString(),
-        };
-        setNotifications(prev => [inviteNotification, ...prev]);
-      } catch (err) {
-        console.error('[Team] addTeamMember API error:', err);
-        throw err;
-      }
-      return;
-    }
-
-    const newMember: TeamMember = {
-      ...member,
-      id: 'tm_' + Math.random().toString(36).substr(2, 9),
-      addedAt: new Date().toISOString(),
-      addedBy: user.id,
-      status: 'invited',
-    };
-    setTeamMembers(prev => [...prev, newMember]);
-
-    // Create invite notification for the invited user
-    const project = projects.find(p => p.id === member.projectId);
-    const inviteNotification: Notification = {
-      id: 'n_' + Math.random().toString(36).substr(2, 9),
-      title: 'Team Invitation',
-      message: `${user.name} invited you to join "${project?.name || 'a project'}" as ${member.role}.`,
-      type: 'team_invite',
-      projectId: member.projectId,
-      teamMemberId: newMember.id,
-      read: false,
-      createdAt: new Date().toISOString(),
-    };
-    setNotifications(prev => [inviteNotification, ...prev]);
-
-    const newAudit: AuditLog = {
-      id: 'a_' + Math.random().toString(36).substr(2, 9),
-      userId: user.id,
-      userName: user.name,
-      action: 'TEAM_MEMBER_ADD',
-      details: `Added team member ${newMember.name} (${newMember.email}) with role ${newMember.role}.`,
-      createdAt: new Date().toISOString(),
-    };
-    setAuditLogs(prev => [newAudit, ...prev]);
-  };
-
   const acceptTeamInvite = async (teamMemberId: string, notificationId: string, inviteToken?: string) => {
     if (isApiAvailable()) {
       // The token is required by the backend. Usually it comes from the
@@ -2156,7 +2067,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       refreshData,
       syncDeployments,
       teamMembers,
-      addTeamMember,
       removeTeamMember,
       updateTeamMemberRole,
       acceptTeamInvite,

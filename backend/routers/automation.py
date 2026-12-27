@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from database import supabase
 from workspace_reads import read_workspace
-from dependencies import get_current_user, get_user_project_ids
+from dependencies import require_project_write, get_current_user, get_user_project_ids
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -56,8 +56,8 @@ def list_rules(trigger_type: str = None, current_user=Depends(get_current_user))
 def create_rule(body: AutomationRuleIn, current_user=Depends(get_current_user)):
     """Create a new automation rule."""
     user_id = str(current_user.id)
-    if body.project_id and body.project_id not in _user_project_ids(user_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if body.project_id:
+        require_project_write(user_id, body.project_id)
 
     data = body.model_dump()
     data["owner_id"] = user_id
@@ -79,10 +79,12 @@ def update_rule(rule_id: str, body: AutomationRuleUpdate, current_user=Depends(g
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
     if str(rule.data[0].get("owner_id")) != user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if rule.data[0].get("project_id"):
+        require_project_write(user_id, rule.data[0]["project_id"])
 
     data = {k: v for k, v in body.model_dump(exclude_none=True).items()}
-    if "project_id" in data and data.get("project_id") and data.get("project_id") not in _user_project_ids(user_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if data.get("project_id"):
+        require_project_write(user_id, data["project_id"])
 
     res = supabase.table("automation_rules").update(data).eq("id", rule_id).execute()
     return res.data[0] if res.data else {"success": True}
@@ -97,6 +99,8 @@ def delete_rule(rule_id: str, current_user=Depends(get_current_user)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
     if str(rule.data[0].get("owner_id")) != user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if rule.data[0].get("project_id"):
+        require_project_write(user_id, rule.data[0]["project_id"])
     supabase.table("automation_rules").delete().eq("id", rule_id).execute()
     return {"deleted": True, "id": rule_id}
 
