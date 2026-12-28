@@ -51,7 +51,7 @@ export const Integrations: React.FC = () => {
     if (installingId) return;
     // Open on the click itself so browsers keep the user gesture during setup.
     const guide = setup[pluginId.replace(/^plugin-/, '')];
-    if (guide?.createOnConnect && guide.link) window.open(guide.link, '_blank', 'noopener,noreferrer');
+    if (guide?.link) window.open(guide.link, '_blank', 'noopener,noreferrer');
     setInstallingId(pluginId);
     setInstallError('');
     try {
@@ -77,7 +77,9 @@ export const Integrations: React.FC = () => {
 
   const filteredDefs = pluginDefinitions.filter(def => {
     const matchSearch = def.name.toLowerCase().includes(query) ||
-      def.description.toLowerCase().includes(query);
+      def.provider.toLowerCase().includes(query) ||
+      def.description.toLowerCase().includes(query) ||
+      def.requiredPermissions.some(permission => permission.toLowerCase().includes(query));
     const matchCat = categoryFilter === 'all' || def.category === categoryFilter;
     const matchTab = tab === 'all' || installations.has(def.id);
     return matchSearch && matchCat && matchTab;
@@ -166,7 +168,7 @@ export const Integrations: React.FC = () => {
             const installation = installations.get(def.id);
             const isInstalled = !!installation;
             const isInstalling = installingId === def.id;
-            const credential = setup[def.id.replace(/^plugin-/, '')]?.createOnConnect;
+            const guide = setup[def.id.replace(/^plugin-/, '')];
 
             return (
               <div key={def.id} className={`plugin-card portal-panel ${
@@ -202,13 +204,12 @@ export const Integrations: React.FC = () => {
 
                 {/* Permissions + auth */}
                 <div className="px-5 py-3 space-y-1.5 text-[10px] border-b border-white/[0.06]">
-                  <div className="flex items-center gap-1.5 text-zinc-500">
-                    <ShieldCheck size={11} className="text-zinc-600" />
-                    <span>Auth: <b className="text-zinc-400 font-mono">{def.authMethod.replace('_', ' ')}</b></span>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-zinc-500">
-                    <ShieldCheck size={11} className="text-zinc-600" />
-                    <span>Perms: {def.requiredPermissions.join(', ')}</span>
+                  <div className="flex items-start gap-1.5 text-zinc-400 leading-relaxed">
+                    <ShieldCheck size={13} className="shrink-0 mt-0.5" />
+                    <div className="min-w-0 [overflow-wrap:anywhere]">
+                      <div className="font-medium text-zinc-300">{guide?.key ?? def.configFields?.[0]?.label ?? 'Credential'}</div>
+                      <div>{def.requiredPermissions.join(' · ')}</div>
+                    </div>
                   </div>
                   {installation?.lastSyncAt && (
                     <div className="flex items-center gap-1.5 text-zinc-500">
@@ -261,7 +262,7 @@ export const Integrations: React.FC = () => {
                   ) : (
                     <button
                       onClick={() => handleInstall(def.id)}
-                      title={credential ? `Opens ${def.name} ${credential} creation in a new tab` : undefined}
+                      title={guide?.link ? `Opens ${def.name} setup in a new tab` : undefined}
                       disabled={!!installingId}
                       className="flex items-center gap-1.5 text-xs font-medium portal-primary disabled:opacity-60 px-3 py-1.5 rounded-lg transition-all"
                     >

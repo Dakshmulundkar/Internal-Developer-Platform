@@ -4,7 +4,7 @@ import { BsMicrosoft } from 'react-icons/bs';
 import { SiSlack } from 'react-icons/si';
 import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
-import { credentialName, setup } from '../services/pluginSetup';
+import { credentialLink, credentialName, setup } from '../services/pluginSetup';
 import { apiUrl } from '../services/endpoints';
 import { pluginDefinitions } from '../data/seedData';
 import { isApiAvailable, api } from '../services/api';
@@ -28,10 +28,10 @@ export const PluginConfig: React.FC = () => {
   const [copyStatus, setCopyStatus] = useState('');
   const copyCredentialName = async () => {
     try {
-      await navigator.clipboard.writeText(credentialName);
+      await navigator.clipboard.writeText(credentialName(id));
       setCopyStatus('Name copied');
     } catch {
-      setCopyStatus('Select the name above to copy it manually.');
+      setCopyStatus('Select the suggested name to copy it manually.');
     }
   };
   const [baseUrl, setBaseUrl] = useState(installation?.baseUrl || '');
@@ -90,6 +90,7 @@ export const PluginConfig: React.FC = () => {
 
   const id = definition.id.replace(/^plugin-/, '');
   const guide = setup[id];
+  const destination = credentialLink(id, baseUrl, extraFields.org);
   const hosting = ['render','vercel','netlify'].includes(id);
   const eligible = projects.filter(p => p.ownerId === user?.id && (!hosting || p.provider === id));
   const privateFields = ['app_key', 'kubeconfig', 'webhook_url', 'service_account_json'];
@@ -210,15 +211,33 @@ export const PluginConfig: React.FC = () => {
           Authentication Credentials
         </h3>
 
-        <p className="text-xs text-zinc-400 leading-relaxed">{guide?.help}
-          {guide?.link && <a href={guide.link} target="_blank" rel="noopener noreferrer" className="ml-1 text-zinc-200 underline">
-            {guide.createOnConnect ? `Create ${definition.name} ${guide.createOnConnect} ↗` : 'Open account settings'}
-          </a>}
-        </p>
-        {guide?.createOnConnect && <div className="flex flex-wrap items-center gap-2 text-xs">
-          <button type="button" className="portal-secondary px-3 py-2" onClick={copyCredentialName}>Copy {guide.createOnConnect} name</button>
-          <span role="status" className="text-zinc-400">{copyStatus}</span>
-        </div>}
+        <section aria-label="Connection guide" className="min-w-0 space-y-3 text-xs leading-relaxed text-zinc-400 [overflow-wrap:anywhere]">
+          <p>{guide?.help}</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-zinc-200 underline underline-offset-4">
+            {guide?.link && destination && !(guide.instancePath && baseUrl.trim()) && <a href={destination} target="_blank" rel="noopener noreferrer">
+              {guide.linkLabel ?? `Create ${definition.name} ${guide.credential}`} ↗
+            </a>}
+            {id === 'datadog' && <a href="https://app.datadoghq.com/organization-settings/application-keys" target="_blank" rel="noopener noreferrer">Open application keys ↗</a>}
+            {guide?.guideUrl && <a href={guide.guideUrl} target="_blank" rel="noopener noreferrer">Setup guide ↗</a>}
+          </div>
+          <div>
+            <h4 className="font-semibold text-zinc-200">Required permissions</h4>
+            <ul className="mt-1 space-y-1">
+              {definition.requiredPermissions.map(permission => (
+                <li key={permission} className="flex items-start gap-2">
+                  <Shield size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 select-text">{permission}</span>
+                </li>
+              ))}
+            </ul>
+            {guide?.additionalAccess && <p className="mt-2"><strong className="text-zinc-300">Additional access</strong> · {guide.additionalAccess}</p>}
+          </div>
+          {guide?.credential && <div className="flex flex-wrap items-center gap-2">
+            <code className="text-zinc-200 select-all">{credentialName(id)}</code>
+            <button type="button" className="portal-secondary px-3 py-2" onClick={copyCredentialName}>Copy {guide.credential} name</button>
+            <span role="status">{copyStatus}</span>
+          </div>}
+        </section>
         <fieldset disabled={working} onChange={() => setSaveSuccess(false)} className="space-y-3 text-xs min-w-0">
           {guide?.key && <div>
             <label htmlFor="plugin-key" className="block font-semibold text-zinc-400 mb-1.5">
@@ -255,6 +274,11 @@ export const PluginConfig: React.FC = () => {
                   placeholder={guide.url}
                   className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md py-2.5 pl-10 pr-4 text-xs font-mono" />
               </div>
+              {guide.instancePath && baseUrl.trim() && (
+                destination
+                  ? <a href={destination} target="_blank" rel="noopener noreferrer" className="inline-block mt-2 text-zinc-200 underline">{guide.linkLabel} ↗</a>
+                  : <p className="mt-1 text-zinc-400">Enter the HTTPS server URL without credentials, query parameters or a fragment.</p>
+              )}
             </div>
           )}
 
@@ -282,6 +306,9 @@ export const PluginConfig: React.FC = () => {
                   className="w-full bg-black/30 border border-white/[0.06] text-zinc-100 placeholder-zinc-600 focus:border-white/20 focus:outline-none rounded-md py-2.5 px-4 text-xs font-mono" />
               )}
               {field.help && <p className="text-[10px] text-zinc-600 mt-1">{field.help}</p>}
+              {field.key === 'org' && id.startsWith('azure-') && destination && (
+                <a href={destination} target="_blank" rel="noopener noreferrer" className="inline-block mt-2 text-zinc-200 underline">{guide.linkLabel} ↗</a>
+              )}
             </div>
           ))}
         </fieldset>
