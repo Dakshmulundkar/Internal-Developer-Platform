@@ -66,8 +66,9 @@ def revoke(link_id: UUID, project_id: UUID, current_user=Depends(get_current_use
 @router.post("/{action}", dependencies=[Depends(rate_limit(30, 60))])
 async def use(action: Literal["preview", "join"], body: Secret, current_user=Depends(get_current_user)):
     uid = str(current_user.id)
-    result = (await execute_async(supabase.rpc("aether_invite_v1", {
-        "digest_key": digest(body.token), "actor": uid, "redeem": action == "join"
+    result = (await execute_async(supabase.rpc("aether_invite_v2", {
+        "digest_key": digest(body.token), "actor": uid, "redeem": action == "join",
+        "actor_email": current_user.email,
     }))).data
     if not result or result.get("error"):
         raise HTTPException(410, "This invitation is unavailable. Ask the project admin for a new link.")

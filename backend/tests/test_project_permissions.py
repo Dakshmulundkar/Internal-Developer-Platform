@@ -69,6 +69,26 @@ def test_link_restrictions():
     assert not team.public_members([dict(invite_token="secret")])[0].get("invite_token")
 
 
+def test_invite_identity_comes_from_authenticated_account(monkeypatch):
+    token = "a" * 43
+    with pytest.raises(ValidationError):
+        invite_links.Secret(token=token, actor_email="another@example.com")
+
+    user = SimpleNamespace(id="viewer", email="viewer@example.com")
+
+    async def execute(request):
+        assert request == ("aether_invite_v2", {
+            "digest_key": invite_links.digest(token), "actor": user.id,
+            "actor_email": user.email, "redeem": False,
+        })
+        return SimpleNamespace(data={"role": "viewer"})
+
+    monkeypatch.setattr(invite_links, "supabase", SimpleNamespace(rpc=lambda name, data: (name, data)))
+    monkeypatch.setattr(invite_links, "execute_async", execute)
+    body = invite_links.Secret(token=token)
+    assert asyncio.run(invite_links.use("preview", body, user)) == {"role": "viewer"}
+
+
 @pytest.mark.parametrize("host", ["netlify", "vercel"])
 def test_provider_matches_only_unique_repo_and_branch(host):
     project = dict(repo_owner="org", repo_name="repo", branch="release")
