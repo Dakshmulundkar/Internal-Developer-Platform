@@ -268,8 +268,15 @@ const projects = {
       body: JSON.stringify(data),
     }),
 
-  delete: (id: string) =>
-    apiFetch<{ success: boolean }>(`/projects/${id}`, { method: 'DELETE' }),
+  lifecycle: (id: string, action: 'archive' | 'restore' | 'purge', archivedAt?: string, name?: string) =>
+    apiFetch<{ success: true; archived_at: string | null }>(`/projects/${id}/${action}`, {
+      method: 'POST',
+      body: action === 'archive' ? undefined : JSON.stringify({ archived_at: archivedAt, name }),
+    }),
+
+  history: (id: string, kind: 'incidents' | 'alerts' | 'deployments' | 'rollbacks', offset: number) =>
+    apiFetch<{ items: Array<Record<string, string | null>>; total: number }>(
+      `/projects/${id}/history/${kind}?offset=${offset}`, {}, true),
 
   pipelineFile: (id: string) =>
     apiFetch<{ path: string; sha: string; size: number; jobs: Record<string, number>; job_count: number; step_count: number; content: string }>(`/projects/${id}/pipeline-file`),

@@ -156,6 +156,8 @@ async def sync_deployments(project_id: str, current_user=Depends(get_current_use
     project = await run_in_threadpool(_sync_target, project_id, uid)
     if project.get("owner_id") != uid:
         raise HTTPException(403, "Only the owner can sync deployments.")
+    if project.get("archived_at"):
+        raise HTTPException(409, "Restore the archived project before syncing deployments.")
     project_id = project["id"]
     host = project.get("provider")
     ids = project.get("render_service_ids") if host == "render" else [

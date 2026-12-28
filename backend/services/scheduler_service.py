@@ -44,6 +44,11 @@ async def _run_task(task: dict) -> dict:
     owner_id = task.get("owner_id")
 
     try:
+        if project_id and task_type != "repo_poll":
+            rows = await execute_async(supabase.table("projects").select("archived_at")
+                                       .eq("id", project_id).limit(1))
+            if not rows.data or rows.data[0].get("archived_at"):
+                return {"status": "skipped", "detail": "Project archived or unavailable"}
         if task_type == "email_digest":
             from services.email_service import send_email
 
@@ -349,6 +354,8 @@ async def _poll_repo_commit(task: dict) -> dict:
     project = proj.data if getattr(proj, "data", None) else None
     if not project:
         return {"status": "skipped", "detail": "Project no longer exists"}
+    if project.get("archived_at"):
+        return {"status": "skipped", "detail": "Project archived"}
 
     owner, repo = _normalize_repo(project.get("repo_owner") or "", project.get("repo_name") or "")
     if not owner or not repo:
@@ -486,7 +493,7 @@ def _ensure_all_repo_polls() -> int:
     """
     try:
         rows = (supabase.table("projects")
-                .select("id,owner_id,repo_owner,repo_name,branch")
+                .select("id,owner_id,repo_owner,repo_name,branch").is_("archived_at", "null")
                 .execute().data or [])
     except Exception as exc:
         logger.warning("repo_poll reconcile read failed: %s", exc)

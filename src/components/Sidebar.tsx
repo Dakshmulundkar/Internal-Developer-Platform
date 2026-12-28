@@ -34,12 +34,13 @@ const parentPage: Partial<Record<PageType, PageType>> = {
 };
 
 export function Sidebar({ onClose }: { onClose?: () => void }) {
-  const { currentPage, navigateTo, incidents, notifications, monitoringAlerts, pluginInstallations, user } = usePlatform();
+  const { currentPage, navigateTo, incidents, notifications, monitoringAlerts, pluginInstallations, user, archivedProjects } = usePlatform();
+  const archived = new Set(archivedProjects.map(p => p.id));
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const active = parentPage[currentPage] ?? currentPage;
   const counts: Partial<Record<PageType, number>> = {
-    incidents: incidents.filter(i => i.status !== 'resolved').length,
-    monitoring: monitoringAlerts.filter(a => a.status === 'firing').length,
+    incidents: incidents.filter(i => i.status !== 'resolved' && !archived.has(i.projectId)).length,
+    monitoring: monitoringAlerts.filter(a => a.status === 'firing' && !archived.has(a.projectId || '')).length,
     notifications: notifications.filter(n => !n.read).length,
   };
   const connected = pluginInstallations.filter(p => p.status === 'connected').length;

@@ -16,6 +16,7 @@ export type EnvironmentType = 'production' | 'staging' | 'preview';
 export type DeploymentStatus = 'queued' | 'building' | 'ready' | 'failed' | 'canceled' | 'rolled_back';
 
 export interface Project {
+  archivedAt?: string;
   id: string;
   name: string;
   description: string;

@@ -31,7 +31,7 @@ function age(timestamp: string) {
 }
 
 export function Dashboard() {
-  const { deployments, incidents, auditLogs, navigateTo, pluginInstallations, monitoringAlerts, sentryIssues } = usePlatform();
+  const { deployments, incidents, auditLogs, navigateTo, pluginInstallations, monitoringAlerts, sentryIssues, archivedProjects } = usePlatform();
   const [days, setDays] = useState(30);
   const [newOpen, setNewOpen] = useState(false);
   const [attentionClosed, setAttentionClosed] = useState(false);
@@ -60,9 +60,10 @@ export function Dashboard() {
   });
 
   const { open, firing, failed, queue } = useMemo(() => {
-    const failed = report.rows.filter(d => d.status === 'failed');
-    const open = incidents.filter(i => i.status !== 'resolved');
-    const firing = monitoringAlerts.filter(a => a.status === 'firing');
+    const archived = new Set(archivedProjects.map(p => p.id));
+    const failed = report.rows.filter(d => d.status === 'failed' && !archived.has(d.projectId));
+    const open = incidents.filter(i => i.status !== 'resolved' && !archived.has(i.projectId));
+    const firing = monitoringAlerts.filter(a => a.status === 'firing' && !archived.has(a.projectId || ''));
     /* Severity-ordered attention queue — failed deploys first, then incidents, then alerts */
     const items: AttentionItem[] = [
       ...failed.map(d => ({
@@ -91,7 +92,7 @@ export function Dashboard() {
     items.sort((a, b) => a.rank - b.rank || +new Date(b.createdAt) - +new Date(a.createdAt));
 
     return { open, firing, failed, queue: items };
-  }, [report, incidents, monitoringAlerts]);
+  }, [report, incidents, monitoringAlerts, archivedProjects]);
 
   const visibleQueue = queue.filter(item => !readKeys.includes(item.key)).slice(0, 8);
   const markItemRead = (key: string) => {

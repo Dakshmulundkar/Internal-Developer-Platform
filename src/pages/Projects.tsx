@@ -4,18 +4,21 @@ import { SiGithub } from 'react-icons/si';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { 
-  Search, Plus, ArrowRight, FolderGit2, MoreVertical, Trash2
+  Search, Plus, ArrowRight, FolderGit2, MoreVertical, Trash2, Archive, History, RotateCcw
 } from 'lucide-react';
 import type { Project, DeploymentStatus } from '../types/platform';
 import { repositoryLabel } from '../lib/registration';
 
+import { ProjectArchive, type ProjectAction } from '../components/ProjectArchive';
+
 export const Projects: React.FC = () => {
-  const { user, projects, navigateTo, deployments, pluginInstallations, deleteProject, theme } = usePlatform();
+  const { user, projects, navigateTo, deployments, pluginInstallations, theme, archivedProjects } = usePlatform();
   const [searchTerm, setSearchTerm] = useState('');
   const [providerFilter, setProviderFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [archived, setArchived] = useState(false);
+  const [dialog, setDialog] = useState<{ project: Project; action: ProjectAction } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Close menu when clicking outside
@@ -107,25 +110,13 @@ export const Projects: React.FC = () => {
     setOpenMenuId(prev => prev === projectId ? null : projectId);
   }, []);
 
-  // Handle delete project
-  const handleDeleteProject = useCallback(async (e: React.MouseEvent, project: Project) => {
+  const show = (e: React.MouseEvent, project: Project, action: ProjectAction) => {
     e.stopPropagation();
     setOpenMenuId(null);
+    setDialog({ project, action });
+  };
 
-    if (!window.confirm(`Are you sure you want to delete "${project.name}"? This action cannot be undone.`)) {
-      return;
-    }
-
-    setDeletingId(project.id);
-    try {
-      await deleteProject(project.id);
-    } finally {
-      setDeletingId(null);
-    }
-  }, [deleteProject]);
-
-  // Filter projects
-  const filteredProjects = projects.filter(project => {
+  const filteredProjects = (archived ? archivedProjects : projects).filter(project => {
     const matchesSearch = project.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       project.repoName.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesProvider = providerFilter === 'all' || project.provider === providerFilter;
@@ -135,7 +126,13 @@ export const Projects: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header controls */}
+      <div className="portal-segments" role="group" aria-label="Project archive">
+        {[false, true].map(value => <button key={String(value)} aria-pressed={archived === value}
+          onClick={() => { setArchived(value); setOpenMenuId(null); setSearchTerm(''); setProviderFilter('all'); setStatusFilter('all'); }}>
+          {value ? 'Archived' : 'Active'}
+        </button>)}
+      </div>
+      {dialog && <ProjectArchive project={dialog.project} action={dialog.action} close={() => setDialog(null)}/>}
       <div className="portal-toolbar">
         {/* Search & Filters */}
         <div className="flex flex-wrap items-center gap-3 flex-1 max-w-2xl">
@@ -192,15 +189,15 @@ export const Projects: React.FC = () => {
       {filteredProjects.length === 0 ? (
         <div className="portal-panel p-12 text-center max-w-lg mx-auto">
           <FolderGit2 className="mx-auto text-zinc-600 mb-3" size={32} />
-          <h3 className="text-sm font-semibold text-white mb-1">No matching projects</h3>
+          <h3 className="text-sm font-semibold text-white mb-1">{archived && !archivedProjects.length ? 'No archived projects' : 'No matching projects'}</h3>
           <p className="text-xs text-zinc-400 mb-4">
-            Try another filter or register a new service.
+            {archived ? 'Archived projects keep their history here.' : 'Try another filter or register a new service.'}
           </p>
           <button
-            onClick={() => navigateTo('create-project')}
+            onClick={() => archived ? setArchived(false) : navigateTo('create-project')}
             className="portal-secondary text-zinc-200 font-medium py-1.5 px-3 rounded text-xs transition-all"
           >
-            Register service
+            {archived ? 'View active projects' : 'Register service'}
           </button>
         </div>
       ) : (
@@ -208,9 +205,9 @@ export const Projects: React.FC = () => {
           {filteredProjects.map((project) => (
             <div 
               key={project.id}
-              onClick={() => handleCardClick(project.id)}
+              onClick={e => archived ? show(e, project, 'history') : handleCardClick(project.id)}
               className={`relative project-card portal-panel cursor-pointer ${
-                deletingId === project.id ? 'opacity-50 pointer-events-none' : ''
+                openMenuId === project.id ? 'z-20' : ''
               } ${
                 project.status === 'failed' 
                   ? 'border-red-500/20 hover:border-red-500/40' 
@@ -225,25 +222,25 @@ export const Projects: React.FC = () => {
                     {project.name}
                   </h4>
                   <div className="flex items-center gap-2 shrink-0">
-                    {getStatusBadge(project.status)}
+                    {project.archivedAt ? <span className="text-xs text-zinc-400">Archived</span> : getStatusBadge(project.status)}
                     {/* 3-dot menu */}
                     <div hidden={project.ownerId !== user?.id} className="relative" ref={openMenuId === project.id ? menuRef : null}>
                       <button
                         onClick={(e) => handleMenuToggle(e, project.id)}
                         className={`p-1 rounded-md transition-colors ${theme === 'light' ? 'text-zinc-400 hover:bg-black/[0.06] hover:text-zinc-700' : 'text-zinc-500 hover:bg-white/10 hover:text-zinc-300'}`}
-                        aria-label="Project options"
+                        aria-expanded={openMenuId === project.id} aria-label="Project options"
                       >
                         <MoreVertical size={14} />
                       </button>
                       {openMenuId === project.id && (
                         <div className={`absolute right-0 top-full mt-1 z-50 rounded-lg shadow-2xl py-1 min-w-[150px] animate-in fade-in slide-in-from-top-1 duration-150 ${theme === 'light' ? 'bg-white border border-black/[0.08] shadow-black/10' : 'bg-zinc-900 border border-white/[0.08] shadow-black/50'}`}>
-                          <button
-                            onClick={(e) => handleDeleteProject(e, project)}
-                            className={`w-full flex items-center gap-2 px-3 py-2 text-xs transition-colors ${theme === 'light' ? 'text-red-600 hover:bg-red-50 hover:text-red-700' : 'text-red-400 hover:bg-red-500/10 hover:text-red-300'}`}
-                          >
-                            <Trash2 size={12} />
-                            Delete Project
-                          </button>
+                          {archived ? <button onClick={e => show(e, project, 'purge')}
+                            className="flex w-full items-center gap-2 px-3 py-3 text-xs whitespace-nowrap text-red-400 hover:bg-red-500/10">
+                            <Trash2 size={14}/>Delete permanently
+                          </button> : <button onClick={e => show(e, project, 'archive')}
+                            className="flex w-full items-center gap-2 px-3 py-3 text-xs whitespace-nowrap hover:bg-[var(--hover)]">
+                            <Archive size={14}/>Archive project
+                          </button>}
                         </div>
                       )}
                     </div>
@@ -329,12 +326,14 @@ export const Projects: React.FC = () => {
 
               {/* Card Footer Actions */}
               <div className="px-5 py-3.5 border-t border-white/[0.06] flex flex-wrap gap-2 items-center justify-between">
-                <button className="text-xs font-medium text-zinc-400 flex items-center gap-1">
-                  Manage Project
-                  <ArrowRight size={12} />
+                {archived ? project.ownerId === user?.id && <button className="portal-secondary px-3 py-2 text-xs flex gap-1.5 items-center"
+                  onClick={e => show(e, project, 'restore')}><RotateCcw size={13}/>Restore</button>
+                  : <button className="text-xs font-medium text-zinc-400 flex items-center gap-1">Manage Project <ArrowRight size={12} /></button>}
+                <button onClick={e => show(e, project, 'history')} className="text-xs flex items-center gap-1.5 py-2 text-zinc-300">
+                  <History size={14}/>View history
                 </button>
 
-                {project.status === 'failed' && (
+                {!archived && project.status === 'failed' && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();

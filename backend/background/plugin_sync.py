@@ -66,7 +66,7 @@ async def sync_all_plugins(user_id: str | None = None) -> None:
         enabled = plugin.get("enabled_for_projects") or []
         if enabled:
             owned = supabase.table("projects").select("id").eq(
-                "owner_id", plugin["installed_by"]).in_("id", enabled).execute().data
+                "owner_id", plugin["installed_by"]).in_("id", enabled).is_("archived_at", "null").execute().data
             allowed = {p["id"] for p in owned or []}
             plugin["enabled_for_projects"] = [pid_ for pid_ in enabled if pid_ in allowed]
             if not plugin["enabled_for_projects"]:
@@ -104,7 +104,8 @@ async def sync_all_plugins(user_id: str | None = None) -> None:
         if enabled_projects:
             fallback_project_id = enabled_projects[0]
         elif plugin.get("installed_by"):
-            user_projs = supabase.table("projects").select("id").eq("owner_id", plugin["installed_by"]).limit(1).execute()
+            user_projs = (supabase.table("projects").select("id").eq("owner_id", plugin["installed_by"])
+                          .is_("archived_at", "null").limit(1).execute())
             if user_projs.data:
                 fallback_project_id = user_projs.data[0]["id"]
 
@@ -118,21 +119,29 @@ async def sync_all_plugins(user_id: str | None = None) -> None:
                     logger.debug("Plugin alert has no project_id, skipping")
                     continue
 
-                # monitoring_alerts has no natural unique key, so dedupe
-                # explicitly by (project_id, source, title) to avoid inserting
-                # a fresh row on every sync for the same alert.
+                # Never overwrite a fixed occurrence when the same monitor fires again.
                 existing_alert = (
                     supabase.table("monitoring_alerts")
-                    .select("id")
+                    .select("id,status,incident_id")
                     .eq("project_id", alert["project_id"])
                     .eq("source", alert.get("source"))
                     .eq("title", alert.get("title"))
+                    .order("fired_at", desc=True).limit(1)
                     .execute()
                 )
-                if existing_alert.data:
-                    supabase.table("monitoring_alerts").update(alert).eq("id", existing_alert.data[0]["id"]).execute()
+                previous = next(iter(existing_alert.data or []), None)
+                if previous and previous["status"] == "resolved":
+                    if alert.get("status") != "firing":
+                        continue
+                    previous = None
+                if previous:
+                    saved = (supabase.table("monitoring_alerts").update(alert)
+                             .eq("id", previous["id"]).eq("status", previous["status"]).execute())
                 else:
-                    supabase.table("monitoring_alerts").insert(alert).execute()
+                    saved = supabase.table("monitoring_alerts").insert(alert).execute()
+                if not saved.data:
+                    continue
+                alert = saved.data[0]
 
                 # Auto-create incident for critical firing alerts with no existing
                 # open incident matching the same alert (project + provider + title).
@@ -140,6 +149,7 @@ async def sync_all_plugins(user_id: str | None = None) -> None:
                     alert.get("severity") in ("critical", "high")
                     and alert.get("status") == "firing"
                     and alert.get("project_id")
+                    and not alert.get("incident_id")
                 ):
                     existing = (
                         supabase.table("incidents")
@@ -147,7 +157,7 @@ async def sync_all_plugins(user_id: str | None = None) -> None:
                         .eq("project_id", alert["project_id"])
                         .eq("status", "open")
                         .eq("provider", alert.get("source"))
-                        .eq("title", alert.get("title"))
+                        .eq("title", f"Alert: {alert.get('title')}")
                         .execute()
                     )
                     if not existing.data:

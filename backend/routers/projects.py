@@ -1,13 +1,15 @@
 """Projects router — full CRUD implementation."""
 
 import logging
+from typing import Literal
+from uuid import UUID
 
 from fastapi.concurrency import run_in_threadpool
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from database import execute_async, select_projected, supabase
-from dependencies import get_current_user, get_user_project_ids
-from models.project import ProjectCreate, ProjectResponse, ProjectUpdate
+from dependencies import get_current_user, get_user_project_ids, invalidate_membership
+from models.project import ArchiveVersion, PermanentDelete, ProjectCreate, ProjectResponse, ProjectUpdate
 from routers.registration import router as registration_router
 from services import audit_service
 from services.pipeline_file import PipelineFileError, check_repo, fetch_definition
@@ -87,10 +89,12 @@ async def update_project(
 ):
     """Partially update a project."""
     # Ownership check
-    existing = await execute_async(supabase.table("projects").select("owner_id").eq("id", project_id).single())
+    existing = await execute_async(supabase.table("projects").select("owner_id,archived_at").eq("id", project_id).single())
     if not existing.data or existing.data.get("owner_id") != str(current_user.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
+    if existing.data.get("archived_at"):
+        raise HTTPException(409, "Restore the archived project before editing it.")
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if not updates:
         return existing.data
@@ -110,22 +114,60 @@ async def update_project(
     return res.data[0]
 
 
-@router.delete("/{project_id}")
-async def delete_project(project_id: str, current_user=Depends(get_current_user)):
-    """Delete a project owned by the authenticated user."""
-    existing = await execute_async(supabase.table("projects").select("owner_id").eq("id", project_id).single())
-    if not existing.data or existing.data.get("owner_id") != str(current_user.id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+async def _lifecycle(project_id: UUID, action: str, user, body: ArchiveVersion | None = None):
+    uid = str(user.id)
+    result = (await execute_async(supabase.rpc("aether_project_lifecycle_v1", {
+        "actor": uid, "actor_name": getattr(user, "email", "") or uid,
+        "target": str(project_id), "operation": action,
+        "expected_archive": body.archived_at if body else None,
+        "confirmation": body.name if isinstance(body, PermanentDelete) else None,
+    }))).data
+    if not result or result.get("error") == "missing":
+        raise HTTPException(404, "Project not found.")
+    if result.get("error") == "confirmation":
+        raise HTTPException(400, "Enter the exact project name.")
+    if not result.get("success"):
+        raise HTTPException(409, "Project state changed. Refresh Projects and try again.")
+    invalidate_membership(uid)
+    return result
 
-    await execute_async(supabase.table("projects").delete().eq("id", project_id))
-    await audit_service.log(
-        user_id=str(current_user.id),
-        user_name=getattr(current_user, "email", ""),
-        action="project.deleted",
-        details=f"Deleted project {project_id}",
-        project_id=project_id,
-    )
-    return {"success": True}
+
+@router.delete("/{project_id}", deprecated=True)
+@router.post("/{project_id}/archive")
+async def archive_project(project_id: UUID, current_user=Depends(get_current_user)):
+    """Legacy DELETE requests must never permanently erase a project."""
+    return await _lifecycle(project_id, "archive", current_user)
+
+
+@router.post("/{project_id}/restore")
+async def restore_project(project_id: UUID, body: ArchiveVersion, current_user=Depends(get_current_user)):
+    return await _lifecycle(project_id, "restore", current_user, body)
+
+
+@router.post("/{project_id}/purge")
+async def purge_project(project_id: UUID, body: PermanentDelete, current_user=Depends(get_current_user)):
+    return await _lifecycle(project_id, "purge", current_user, body)
+
+
+# Paginate separately from the bounded dashboard feeds. Never return credentials or logs.
+_HISTORY = {
+    "incidents": ("incidents", "id,title,status,created_at,resolved_at,severity,ignored_reason"),
+    "alerts": ("monitoring_alerts", "id,title,status,fired_at,resolved_at,severity,source"),
+    "deployments": ("deployments", "id,version,status,created_at,branch,commit_hash"),
+    "rollbacks": ("rollback_operations", "id,target_version,status,created_at,completed_at"),
+}
+
+
+@router.get("/{project_id}/history/{kind}")
+def project_history(project_id: UUID, kind: Literal["incidents", "alerts", "deployments", "rollbacks"],
+                    offset: int = Query(0, ge=0), current_user=Depends(get_current_user)):
+    pid = str(project_id)
+    get_project(pid, current_user)
+    table, fields = _HISTORY[kind]
+    date_field = "fired_at" if kind == "alerts" else "created_at"
+    result = (supabase.table(table).select(fields, count="exact").eq("project_id", pid)
+              .order(date_field, desc=True).order("id").range(offset, offset + 24).execute())
+    return {"items": result.data or [], "total": result.count or 0}
 
 
 def _normalize_repo(owner: str, repo: str) -> tuple[str, str]:

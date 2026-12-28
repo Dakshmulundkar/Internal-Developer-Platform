@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class ProjectCreate(BaseModel):
@@ -38,6 +38,7 @@ class ProjectUpdate(BaseModel):
 
 
 class ProjectResponse(BaseModel):
+    archived_at: Optional[str] = None
     id: str
     name: str
     description: Optional[str] = None
@@ -57,3 +58,21 @@ class ProjectResponse(BaseModel):
     service_type: Optional[str] = None
     security_config: Optional[Dict[str, Any]] = None
     created_at: Optional[str] = None
+
+
+class ArchiveVersion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    archived_at: str
+
+    @field_validator("archived_at")
+    @classmethod
+    def check_timestamp(cls, value: str) -> str:
+        from datetime import datetime
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            raise ValueError("Expected a timezone-aware archive timestamp")
+        return parsed.isoformat()
+
+
+class PermanentDelete(ArchiveVersion):
+    name: str

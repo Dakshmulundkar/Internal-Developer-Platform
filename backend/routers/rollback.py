@@ -26,6 +26,8 @@ def _project(project_id, uid):
     if not rows.data:
         raise HTTPException(404, "Project unavailable.")
     project = rows.data[0]
+    if project.get("archived_at"):
+        raise HTTPException(409, "Restore the archived project first.")
     if str(project["owner_id"]) != uid:
         if project["provider"] == "render":
             raise HTTPException(403, "Only the project owner can restore Render services.")

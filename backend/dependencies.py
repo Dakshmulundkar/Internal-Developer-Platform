@@ -146,9 +146,11 @@ def require_project_write(uid, pid, admin=False):
     """Always check the current project, never a global account role or cached read scope."""
     if not pid or not uid:
         raise HTTPException(403, "Project access required.")
-    projects = supabase.table("projects").select("owner_id").eq("id", pid).limit(1).execute().data
+    projects = supabase.table("projects").select("owner_id,archived_at").eq("id", pid).limit(1).execute().data
     if not projects:
         raise HTTPException(404, "Project not found.")
+    if projects[0].get("archived_at"):
+        raise HTTPException(409, "Restore the archived project first.")
     if str(projects[0]["owner_id"]) == str(uid):
         return "owner"
     members = (supabase.table("team_members").select("role").eq("user_id", uid)

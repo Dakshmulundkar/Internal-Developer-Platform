@@ -92,7 +92,7 @@ async def verify(body, uid, api):
     repo = await api.repository(body.repo, body.branch)
     owner, name = repo["slug"].split("/")
     existing = await execute_async(supabase.table("projects")
-        .select("id,name,repo_owner,repo_name,branch,environment,provider,render_service_ids,vercel_project_id,netlify_site_id")
+        .select("id,name,repo_owner,repo_name,branch,environment,provider,render_service_ids,vercel_project_id,netlify_site_id,archived_at")
         .eq("owner_id", uid))
     for row in existing.data or []:
         path = row.get("repo_name") or ""
@@ -102,6 +102,8 @@ async def verify(body, uid, api):
                     and row.get("environment") == body.environment and row.get("provider") == host)
                 or set(ids).intersection(row.get("render_service_ids") or [])
                 or row.get("vercel_project_id") in ids or row.get("netlify_site_id") in ids):
+            if row.get("archived_at"):
+                raise HTTPException(409, "This service is archived. Restore it under Projects → Archived.")
             raise HTTPException(409, "This name or service is already registered. Check Projects before retrying.")
 
     pairs = await asyncio.gather(*(api.history(host, sid, body.team, repo["slug"], body.branch) for sid in ids))

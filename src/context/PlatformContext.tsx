@@ -88,6 +88,7 @@ interface PlatformContextProps {
   /** False until the stored session has been validated on boot. Gate routes on this. */
   authReady: boolean;
   projects: Project[];
+  archivedProjects: Project[];
   deployments: Deployment[];
   incidents: Incident[];
   securityIncidents: Incident[];
@@ -119,7 +120,7 @@ interface PlatformContextProps {
   
   // Core Actions
   createProject: (data: ServiceDraft) => Promise<{project: Project; imported: number}>;
-  deleteProject: (id: string) => Promise<void>;
+  changeProjectState: (project: Project, action: 'archive' | 'restore' | 'purge', name?: string) => Promise<void>;
   updateProject: (id: string, updates: Partial<Project>) => void;
   startRollback: (projectId: string, targetDeploymentId: string) => Promise<void>;
   addComment: (incidentId: string, content: string) => void;
@@ -249,8 +250,11 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return saved ? JSON.parse(saved) : [];
   });
 
+  const activeProjects = React.useMemo(() => projects.filter(p => !p.archivedAt), [projects]);
+  const archivedProjects = React.useMemo(() => projects.filter(p => p.archivedAt), [projects]);
+  const archivedIds = React.useMemo(() => new Set(archivedProjects.map(p => p.id)), [archivedProjects]);
   const visibleAlerts = React.useMemo(() => {
-    const names = new Map(projects.map(p => [p.id, p.name]));
+    const names = new Map(projects.map(p => [p.id, p.name + (p.archivedAt ? ' · Archived' : '')]));
     return reconcileAlerts(monitoringAlerts, incidents).map(alert => ({
       ...alert, projectName: names.get(alert.projectId || '') || alert.projectName || '',
     }));
@@ -461,6 +465,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // ── Mappers: snake_case API rows → camelCase frontend types ───────────────
   const mapRemoteProject = (r: Record<string, unknown>): Project => ({
+    archivedAt: (r.archived_at as string) || undefined,
     id: r.id as string,
     name: (r.name as string) || '',
     description: (r.description as string) || '',
@@ -1190,44 +1195,33 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return { project, imported: result.imported };
   };
 
-  const deleteProject = async (id: string) => {
-    if (!user) return;
-    const project = projects.find(p => p.id === id);
-    // Optimistic removal
-    setProjects(prev => prev.filter(p => p.id !== id));
-    // Also clean up related data
-    setDeployments(prev => prev.filter(d => d.projectId !== id));
-    setIncidents(prev => prev.filter(i => i.projectId !== id));
-    setNotifications(prev => prev.filter(n => n.projectId !== id));
-    setMonitoringAlerts(prev => prev.filter(a => a.projectId !== id));
-
-    if (isApiAvailable()) {
-      try {
-        await api.projects.delete(id);
-        // Mark as deleted so polling never restores it
-        deletedProjectIdsRef.current.add(id);
-      } catch (err) {
-        console.error('[deleteProject] API failed:', err);
-        // Revert on failure
-        refreshData();
-        return;
-      }
-    } else {
-      // Demo mode: mark so state stays consistent
-      deletedProjectIdsRef.current.add(id);
+  const changeProjectState = async (project: Project, action: 'archive' | 'restore' | 'purge', name?: string) => {
+    if (!user || project.ownerId !== user.id) throw new Error('Only the owner can change this project.');
+    if (action === 'purge' && (!project.archivedAt || name !== project.name)) {
+      throw new Error('Enter the exact name of the archived project.');
     }
-
-    const newAudit: AuditLog = {
-      id: 'a_' + Math.random().toString(36).substr(2, 9),
-      userId: user.id,
-      userName: user.name,
-      action: 'PROJECT_DELETE',
-      projectId: id,
-      projectName: project?.name || id,
-      details: "Deleted project " + (project ? project.name : id) + ".",
-      createdAt: new Date().toISOString()
-    };
-    setAuditLogs(prev => [newAudit, ...prev]);
+    // Preserve the database timestamp verbatim for stale-confirmation checks.
+    const result = isApiAvailable()
+      ? await api.projects.lifecycle(project.id, action, project.archivedAt, name)
+      : { archived_at: action === 'archive' ? new Date().toISOString() : null };
+    if (currentUserId.current !== user.id) return;
+    refreshVersion.current++;
+    alertsVersion.current++;
+    const id = project.id;
+    if (action === 'purge') {
+      deletedProjectIdsRef.current.add(id);
+      setProjects(prev => prev.filter(p => p.id !== id));
+      setDeployments(prev => prev.filter(d => d.projectId !== id));
+      setIncidents(prev => prev.filter(i => i.projectId !== id));
+      setSecurityIncidents(prev => prev.filter(i => i.projectId !== id));
+      setMonitoringAlerts(prev => prev.filter(a => a.projectId !== id));
+      setTeamMembers(prev => prev.filter(m => m.projectId !== id));
+      setRollbackOperations(prev => prev.filter(r => r.projectId !== id));
+    } else {
+      setProjects(prev => prev.map(p => p.id === id ? { ...p, archivedAt: result.archived_at || undefined } : p));
+    }
+    if (id === activeProjectId) setActiveProjectId(null);
+    if (isApiAvailable()) void refreshData();
   };
 
   const startRollback = async (projectId: string, targetDeploymentId: string) => {
@@ -2021,13 +2015,17 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }, ...prev]);
   };
 
+  const visibleIncidents = React.useMemo(() => incidents.map(i => archivedIds.has(i.projectId)
+    ? { ...i, projectName: (i.projectName || 'Project') + ' · Archived' } : i), [incidents, archivedIds]);
+
   return (
     <PlatformContext.Provider value={{
       user,
       authReady,
-      projects,
+      projects: activeProjects,
+      archivedProjects,
       deployments,
-      incidents,
+      incidents: visibleIncidents,
       securityIncidents,
       rollbackOperations,
       notifications,
@@ -2047,7 +2045,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       logoutUser,
       updateUserConnections,
       createProject,
-      deleteProject,
+      changeProjectState,
       updateProject,
       startRollback,
       addComment,

@@ -282,7 +282,9 @@ def _matching_rules(event_type: str, entity: dict, context: dict) -> list[dict]:
     # rule's owner — otherwise one user's rules could act on another user's data.
     project_owner_id = None
     if project_id:
-        owner_res = supabase.table("projects").select("owner_id").eq("id", project_id).limit(1).execute()
+        owner_res = supabase.table("projects").select("owner_id,archived_at").eq("id", project_id).limit(1).execute()
+        if not owner_res.data or owner_res.data[0].get("archived_at"):
+            return []
         if owner_res.data and owner_res.data[0].get("owner_id"):
             project_owner_id = str(owner_res.data[0]["owner_id"])
 
