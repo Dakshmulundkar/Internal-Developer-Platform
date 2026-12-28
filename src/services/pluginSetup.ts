@@ -12,6 +12,9 @@ type Setup = {
 const aws = { key: 'AWS secret access key', required: ['access_key_id', 'region'] };
 const github = { key: 'GitHub access token', link: 'https://github.com/settings/tokens' };
 const azure = { key: 'Azure DevOps personal access token' };
+export const netlifyTokenUrl = 'https://app.netlify.com/user/applications/personal';
+export const netlifyTokenName = 'Aeither IDP';
+
 export const setup: Record<string, Setup> = {
   github: { ...github, help: 'Use the existing GitHub connection or a token for the repositories you want to access.' },
   'github-actions': { ...github, help: 'Allow Actions read access to inspect runs. Grant write access only for dispatching workflows.' },
@@ -20,7 +23,7 @@ export const setup: Record<string, Setup> = {
   'azure-repos': { ...azure, help: 'Use a token with code read access. Enter the organization name without the URL.', required: ['org'] },
   'azure-devops': { ...azure, help: 'Allow access to builds in your Azure DevOps project.', required: ['org', 'project'] },
   vercel: { key: 'Vercel access token', help: 'Create a token for the team that owns the project. Allow access to projects and deployments. Save it here, then select your Vercel team when importing.', link: 'https://vercel.com/account/tokens', webhook: 'vercel' },
-  netlify: { key: 'Netlify personal access token', help: 'Create a personal access token for the account that manages your site. Grant access to your team if required. We verify site access before saving.', link: 'https://app.netlify.com/user/applications#personal-access-tokens', webhook: 'netlify' },
+  netlify: { key: 'Netlify personal access token', help: `In Netlify, enter “${netlifyTokenName}” as the description. Choose an expiration date for better security or select “No expiration”. Allow team access if required, generate the token, then paste it below.`, link: netlifyTokenUrl, webhook: 'netlify' },
   aws: { ...aws, help: 'Use an IAM key with read access to CodeDeploy deployments in the selected region.' },
   cloudwatch: { ...aws, help: 'Allow the IAM identity to describe CloudWatch alarms in this region.' },
   gcp: { help: 'Paste a service account JSON key with Cloud Deploy read access. Choose the project and region that contain your pipelines.', required: ['service_account_json','project_id','region'] },

@@ -4,7 +4,7 @@ import { BsMicrosoft } from 'react-icons/bs';
 import { SiSlack } from 'react-icons/si';
 import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
-import { setup } from '../services/pluginSetup';
+import { netlifyTokenName, setup } from '../services/pluginSetup';
 import { apiUrl } from '../services/endpoints';
 import { pluginDefinitions } from '../data/seedData';
 import { isApiAvailable, api } from '../services/api';
@@ -25,6 +25,15 @@ export const PluginConfig: React.FC = () => {
 
 
   const [apiKey, setApiKey] = useState('');
+  const [copyStatus, setCopyStatus] = useState('');
+  const copyTokenName = async () => {
+    try {
+      await navigator.clipboard.writeText(netlifyTokenName);
+      setCopyStatus('Name copied');
+    } catch {
+      setCopyStatus('Select the name above to copy it manually.');
+    }
+  };
   const [baseUrl, setBaseUrl] = useState(installation?.baseUrl || '');
   const [projectSelector, setProjectSelector] = useState(installation?.projectSelector || '');
   const [extraFields, setExtraFields] = useState<Record<string, string>>(() =>
@@ -201,8 +210,12 @@ export const PluginConfig: React.FC = () => {
         </h3>
 
         <p className="text-xs text-zinc-400 leading-relaxed">{guide?.help}
-          {guide?.link && <a href={guide.link} target="_blank" rel="noreferrer" className="ml-1 text-zinc-200 underline">Open account settings</a>}
+          {guide?.link && <a href={guide.link} target="_blank" rel="noreferrer" className="ml-1 text-zinc-200 underline">{id === 'netlify' ? 'Create Netlify token ↗' : 'Open account settings'}</a>}
         </p>
+        {id === 'netlify' && <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button type="button" className="portal-secondary px-3 py-2" onClick={copyTokenName}>Copy token name</button>
+          <span role="status" className="text-zinc-400">{copyStatus}</span>
+        </div>}
         <fieldset disabled={working} onChange={() => setSaveSuccess(false)} className="space-y-3 text-xs min-w-0">
           {guide?.key && <div>
             <label htmlFor="plugin-key" className="block font-semibold text-zinc-400 mb-1.5">
