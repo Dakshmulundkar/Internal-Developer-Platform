@@ -7,6 +7,7 @@
  */
 
 import { apiUrl } from './endpoints';
+import { refreshClerk, clerkSession } from './emailAuth';
 import { beginDashboardDetails, invalidateReads, panelPaths, sharedRead } from './readCache';
 export { API_BASE } from './endpoints';
 
@@ -23,6 +24,7 @@ const REFRESH_KEY = 'idp_refresh_token';
 let refreshInFlight: Promise<boolean> | null = null;
 
 async function doRefresh(): Promise<boolean> {
+  if (clerkSession()) return refreshClerk();
   const refreshToken = localStorage.getItem(REFRESH_KEY);
   if (!refreshToken) return false;
   try {
@@ -32,10 +34,11 @@ async function doRefresh(): Promise<boolean> {
       body: JSON.stringify({ refresh_token: refreshToken }),
     });
     if (!res.ok) {
-      localStorage.removeItem(REFRESH_KEY);
+      if (localStorage.getItem(REFRESH_KEY) === refreshToken) localStorage.removeItem(REFRESH_KEY);
       return false;
     }
     const data = await res.json();
+    if (localStorage.getItem(REFRESH_KEY) !== refreshToken) return false;
     if (data.access_token) {
       localStorage.setItem('idp_jwt', data.access_token);
       if (data.refresh_token) localStorage.setItem(REFRESH_KEY, data.refresh_token);
@@ -76,7 +79,7 @@ function jwtExpiryMs(): number | null {
 export async function ensureValidSession(): Promise<void> {
   const exp = jwtExpiryMs();
   const refreshToken = localStorage.getItem(REFRESH_KEY);
-  if (!exp || !refreshToken) return;
+  if (!exp || (!refreshToken && !clerkSession())) return;
   if (exp - Date.now() < 30_000) {
     await tryRefreshToken();
   }
@@ -104,6 +107,7 @@ async function apiFetch<T = unknown>(path: string, options: RequestInit = {}, fr
 }
 
 async function send<T>(path: string, options: RequestInit = {}, retried = false): Promise<T> {
+  if (clerkSession() && !path.startsWith('/auth/')) await ensureValidSession();
   const token = localStorage.getItem('idp_jwt');
 
   // For FormData bodies, don't set Content-Type — browser sets the multipart boundary.
@@ -114,7 +118,7 @@ async function send<T>(path: string, options: RequestInit = {}, retried = false)
     ...(options.headers as Record<string, string> | undefined),
   };
 
-  if (token) {
+  if (token && path !== '/auth/clerk') {
     headers['Authorization'] = `Bearer ${token}`;
   }
 
@@ -124,7 +128,8 @@ async function send<T>(path: string, options: RequestInit = {}, retried = false)
   });
 
   // 401 → try a silent refresh once, then retry the original request.
-  if (response.status === 401 && !retried) {
+  if (response.status === 401 && !retried && token && token === localStorage.getItem('idp_jwt')
+      && !['/auth/login', '/auth/register', '/auth/clerk', '/auth/logout'].includes(path)) {
     const refreshed = await tryRefreshToken();
     if (refreshed) {
       const newToken = localStorage.getItem('idp_jwt');
@@ -202,13 +207,18 @@ const auth = {
     }),
 
   register: (email: string, password: string, name: string) =>
-    apiFetch<{ access_token: string; token_type: string }>('/auth/register', {
+    apiFetch<{ access_token: string | null; refresh_token: string | null }>('/auth/register', {
       method: 'POST',
       body: JSON.stringify({ email, password, name }),
     }),
 
+  clerk: (token: string) =>
+    send<{ id: string; email: string; name: string; role: string }>('/auth/clerk', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token },
+    }, true),
+
   logout: () =>
-    apiFetch<{ success: boolean }>('/auth/logout', { method: 'POST' }),
+    send<{ success: boolean }>('/auth/logout', { method: 'POST', keepalive: true }, true),
 
   me: () =>
     apiFetch<Record<string, unknown>>('/auth/me'),
@@ -594,14 +604,8 @@ const upload = {
     if (commentId) formData.append('comment_id', commentId);
     formData.append('comment_type', commentType);
 
-    const token = localStorage.getItem('idp_jwt');
-
-    return apiFetch<{ id: string; filename: string; file_url: string; file_size: number; mime_type: string }>('/upload', {
-      method: 'POST',
-      body: formData,
-      headers: {
-        ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-      } as Record<string, string>,
+    return apiFetch<{ id: string; filename: string; file_url: string; mime_type: string; file_size: number }>('/upload', {
+      method: 'POST', body: formData,
     });
   },
 

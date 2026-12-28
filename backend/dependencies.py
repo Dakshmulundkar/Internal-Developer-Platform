@@ -1,44 +1,64 @@
 """FastAPI dependency functions shared across routers."""
 
 import logging
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Lock
 
+import jwt
 from fastapi.concurrency import run_in_threadpool
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from database import supabase
+from services import clerk_auth
 
 logger = logging.getLogger(__name__)
 
 # Reusable bearer-token extractor
 _bearer = HTTPBearer(auto_error=True)
 
-# ── Short-TTL identity cache ────────────────────────────────────────────────
-# Every protected endpoint used to resolve the JWT against Supabase's Auth
-# service (a network round trip per request + again inside get_user_project_ids),
-# which is the dominant cost of "slow login / slow page switching". We cache the
-# RESOLVED identity per token for 30s. This is safe: an expired/revoked token is
-# simply re-validated once the entry ages out, and per-user data is always
-# fetched fresh from Postgres — only the identity resolution is memoized.
+# All workers on the Render instance share an invalidation timestamp. Never
+# persist access tokens. An entry is usable only until the JWT expires and
+# only if its verification started after the most recent sign-out.
 _IDENTITY_CACHE_TTL = 30.0
-_identity_cache: dict[str, tuple[float, object]] = {}
+_identity_cache: dict[str, tuple[float, object, int]] = {}
+_logout_marker = Path(tempfile.gettempdir()) / "aether-auth-logout"
+
+
+def _generation() -> int:
+    try:
+        return _logout_marker.stat().st_mtime_ns
+    except FileNotFoundError:
+        return 0
+
+
+def forget_session(token: str) -> None:
+    _identity_cache.pop(token, None)
+    _logout_marker.touch()
 
 
 def _cached_identity(token: str):
     entry = _identity_cache.get(token)
-    if entry and (time.monotonic() - entry[0]) < _IDENTITY_CACHE_TTL:
+    if entry and entry[0] > time.time() and entry[2] == _generation():
         return entry[1]
     return None
 
 
-def _store_identity(token: str, user) -> None:
-    # Bound the cache so a busy account can't bloat memory unboundedly.
+def _store_identity(token: str, user, generation: int) -> None:
+    expires = time.time() + _IDENTITY_CACHE_TTL
+    try:
+        # Provider already authenticated it. Only shorten the cache lifetime.
+        claims = jwt.decode(token, options={"verify_signature": False})
+        expires = min(expires, float(claims["exp"]))
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+        pass
     if len(_identity_cache) > 4096:
         _identity_cache.clear()
-    _identity_cache[token] = (time.monotonic(), user)
+    _identity_cache[token] = (expires, user, generation)
+
 
 
 # ── Short-TTL project-access cache ──────────────────────────────────────────
@@ -63,9 +83,13 @@ def _load_identity(token: str):
     with _identity_locks[hash(token) % len(_identity_locks)]:
         user = _cached_identity(token)
         if user is None:
-            user = supabase.auth.get_user(token).user
+            generation = _generation()
+            if clerk_auth.is_clerk_token(token):
+                user = clerk_auth.identity(token)
+            else:
+                user = supabase.auth.get_user(token).user
             if user is not None:
-                _store_identity(token, user)
+                _store_identity(token, user, generation)
         return user
 
 
@@ -101,6 +125,8 @@ async def _authenticated_identity(
         user = await run_in_threadpool(_load_identity, token)
         if user is None:
             raise ValueError("No user returned")
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

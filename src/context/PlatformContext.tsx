@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { api, isApiAvailable, ensureValidSession, type ServiceDraft } from '../services/api';
+import { clerkSession, emailDriver, type EmailSession } from '../services/emailAuth';
 import { invalidateReads } from '../services/readCache';
 import { WS_BASE } from '../services/endpoints';
 import type { 
@@ -114,7 +115,7 @@ interface PlatformContextProps {
   navigateTo: (page: PageType, contextIds?: { projectId?: string; deploymentId?: string; incidentId?: string; pluginId?: string; settingsCard?: string }) => void;
   
   // Auth Actions
-  loginUser: (email: string, provider?: string) => Promise<void>;
+  loginUser: (email: string, password?: string, session?: EmailSession) => Promise<void>;
   logoutUser: () => void;
   updateUserConnections: (connections: { github?: string; vercel?: boolean; netlify?: boolean }) => void;
   
@@ -186,7 +187,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // Basic JWT expiry check (decode payload, check exp)
     try {
       const payload = JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-      if (payload.exp && payload.exp * 1000 < Date.now()) {
+      if (!clerkSession() && payload.exp && payload.exp * 1000 < Date.now()) {
         // Token expired — clear and go to login
         storageRemove('idp_jwt');
         storageRemove('idp_user');
@@ -284,7 +285,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (jwt) {
       try {
         const payload = JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-        if (!payload.exp || payload.exp * 1000 > Date.now()) {
+        if (clerkSession() || !payload.exp || payload.exp * 1000 > Date.now()) {
           return isValidPage(savedPage) ? savedPage : 'dashboard';
         }
       } catch { /* invalid jwt */ }
@@ -366,9 +367,12 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           // refreshData joins it through sharedRead, including on a hard reload.
           if (!cancelled && storageGet('idp_jwt') && !location.pathname.startsWith('/share/')
             && !location.hash.startsWith('#/share/')) void api.dashboard.load().catch(() => undefined);
+          const bootToken = storageGet('idp_jwt');
+          if (!bootToken || cancelled) return;
           const me = await api.auth.me().catch((err: unknown) => {
             const status = (err as Error & { status?: number })?.status;
-            if (status === 401 && !cancelled) {
+            if (status === 401 && !cancelled && storageGet('idp_jwt') === bootToken) {
+              storageRemove('idp_clerk_sid');
               invalidateReads();
               storageRemove('idp_jwt');
               storageRemove('idp_refresh_token');
@@ -378,7 +382,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }
             return null;
           }) as Record<string, unknown> | null;
-          if (me && !cancelled && (me.id || me.email)) {
+          if (me && !cancelled && storageGet('idp_jwt') === bootToken && (me.id || me.email)) {
             setUser(prev => {
               const base = prev ?? {
                 id: 'u_api',
@@ -421,7 +425,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Replaces 9 individual effects. Prevents 9x localStorage writes on every state change.
   useEffect(() => {
     const t = setTimeout(() => {
-      storageSet('idp_user', JSON.stringify(user));
       storageSet('idp_page', currentPage);
       if (isApiAvailable()) return;
       storageSet('idp_projects', JSON.stringify(projects));
@@ -939,192 +942,196 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [isApiMode, user?.id]);
 
   // Auth Operations
-  const loginUser = async (email: string, passwordOrProvider?: string) => {
-    const isGitHub = passwordOrProvider === 'GitHub';
-    const isGitHubOAuth = passwordOrProvider === 'GitHubOAuth';
-    const isChatGPTOAuth = passwordOrProvider === 'ChatGPTOAuth';
-    const isGoogle = passwordOrProvider === 'Google';
+  const loginUser = async (email: string, passwordOrProvider?: string, session?: EmailSession) => {
+    const isGitHub = !email.includes('@') && passwordOrProvider === 'GitHub';
+    const isGitHubOAuth = email.startsWith('__oauth__') && passwordOrProvider === 'GitHubOAuth';
+    const isChatGPTOAuth = email.startsWith('__oauth__') && passwordOrProvider === 'ChatGPTOAuth';
+    const isGoogle = !email.includes('@') && passwordOrProvider === 'Google';
 
     if (!isApiAvailable()) {
       throw new Error('Backend unreachable. Start the API server and try again.');
     }
-    {
-      // Real authentication only — no demo fallback
-      try {
-        if (isGoogle) {
-          alert('Google login is not configured yet. Please use email/password or GitHub.');
-          return;
-        }
-
-        // ── ChatGPT OAuth callback — real user id from backend ──
-        if (isChatGPTOAuth) {
-          // Format: __oauth__<jwt>__<email>__<name>__<avatar>__<id>__
-          const parts = email.split('__');
-          const jwt = parts[2] || '';
-          const cgEmail = parts[3] || '';
-          const cgName = parts[4] || 'Developer';
-          const cgAvatar = parts[5] || '';
-          const cgId = parts[6] || jwtSubject(jwt);
-
-          if (!jwt) {
-            alert('ChatGPT OAuth failed — no token received. Please try again.');
-            return;
-          }
-
-          const oauthUser: User = {
-            id: cgId || 'cg_oauth',
-            name: cgName,
-            email: cgEmail,
-            avatarUrl: cgAvatar || avatarDataUri(cgName),
-            role: 'admin',
-            connectedGithub: '',
-            connectedVercel: false,
-            connectedNetlify: false,
-          };
-
-          storageSet('idp_jwt', jwt);
-          setUser(oauthUser);
-
-          setAuditLogs(prev => [{
-            id: 'a_' + Math.random().toString(36).substr(2, 9),
-            userId: oauthUser.id, userName: oauthUser.name,
-            action: 'USER_LOGIN',
-            details: 'Signed in via ChatGPT OAuth. ChatGPT plan connected for AI features.',
-            createdAt: new Date().toISOString()
-          }, ...prev]);
-          setCurrentPage('dashboard');
-          return;
-        }
-
-        // ── GitHub OAuth callback — token + user info packed into email param ──
-        if (isGitHubOAuth) {
-          // Format: __oauth__<jwt>__<email>__<name>__<avatar>__<username>__
-          const parts = email.split('__');
-          // parts: ['', 'oauth', jwt, email, name, avatar, username, '']
-          const jwt = parts[2] || '';
-          const ghEmail = parts[3] || '';
-          const ghName = parts[4] || 'Developer';
-          const ghAvatar = parts[5] || '';
-          const ghUsername = parts[6] || '';
-
-          if (!jwt) {
-            alert('GitHub OAuth failed — no token received. Please try again.');
-            return;
-          }
-
-          const oauthUser: User = {
-            id: jwtSubject(jwt) || 'gh_oauth_' + ghUsername,
-            name: ghName,
-            email: ghEmail,
-            avatarUrl: ghAvatar || avatarDataUri(ghName),
-            role: 'admin',
-            connectedGithub: ghUsername,
-            connectedVercel: false,
-            connectedNetlify: false,
-          };
-
-          storageSet('idp_jwt', jwt);
-          setUser(oauthUser);
-
-          setAuditLogs(prev => [{
-            id: 'a_' + Math.random().toString(36).substr(2, 9),
-            userId: oauthUser.id, userName: oauthUser.name,
-            action: 'USER_LOGIN',
-            details: 'Signed in via GitHub OAuth. GitHub integration auto-configured.',
-            createdAt: new Date().toISOString()
-          }, ...prev]);
-          setCurrentPage('dashboard');
-          return;
-        }
-
-        if (isGitHub) {
-          // Legacy PAT login (kept for backwards compatibility)
-          const ghResult = await api.auth.loginGithub(email);
-          if (!ghResult.access_token) {
-            alert('GitHub login succeeded but no session was created. Please try email/password login instead.');
-            return;
-          }
-          const apiUser: User = {
-            id: ghResult.user.id,
-            name: ghResult.user.name || ghResult.github_username || 'Developer',
-            email: ghResult.user.email,
-            avatarUrl: ghResult.avatar_url || avatarDataUri(ghResult.user.name || ghResult.github_username || 'Developer'),
-            role: (ghResult.user.role as 'admin' | 'developer' | 'operator') || 'admin',
-            connectedGithub: ghResult.github_username || 'connected',
-            connectedVercel: false,
-            connectedNetlify: false,
-          };
-          storageSet('idp_jwt', ghResult.access_token);
-          setUser(apiUser);
-
-          try {
-            await api.auth.githubSetup(email);
-          } catch {
-            // Setup is best-effort — login still succeeds
-          }
-
-          setAuditLogs(prev => [{
-            id: 'a_' + Math.random().toString(36).substr(2, 9),
-            userId: apiUser.id, userName: apiUser.name,
-            action: 'USER_LOGIN',
-            details: 'Signed in via GitHub PAT. GitHub integration auto-configured.',
-            createdAt: new Date().toISOString()
-          }, ...prev]);
-          setCurrentPage('dashboard');
-          return;
-        }
-
-        // Email + password login
-        const result = await api.auth.login(email, passwordOrProvider || '');
-        const token = result.access_token;
-        storageSet('idp_jwt', token);
-        if (result.refresh_token) storageSet('idp_refresh_token', result.refresh_token);
-
-        const payloadB64 = token.split('.')[1];
-        const payload = JSON.parse(atob(payloadB64.replace(/-/g, '+').replace(/_/g, '/')));
-        const githubUsername = payload.user_metadata?.user_name || payload.user_metadata?.preferred_username || '';
-        const displayName =
-          payload.name ||
-          payload.user_metadata?.full_name ||
-          payload.user_metadata?.name ||
-          payload.email ||
-          email ||
-          'Developer';
-
-        const apiUser: User = {
-          id: payload.sub || payload.user_id || 'u_api',
-          name: displayName,
-          email: payload.email || email,
-          avatarUrl: payload.user_metadata?.avatar_url || payload.avatar_url || avatarDataUri(displayName),
-          role: payload.user_metadata?.role || payload.role || 'admin',
-          connectedGithub: githubUsername || payload.connected_github || '',
-          connectedVercel: Boolean(payload.connected_vercel),
-          connectedNetlify: Boolean(payload.connected_netlify),
-        };
-        setUser(apiUser);
-        setAuditLogs(prev => [{
-          id: 'a_' + Math.random().toString(36).substr(2, 9),
-          userId: apiUser.id, userName: apiUser.name,
-          action: 'USER_LOGIN', details: 'Signed in via Email.',
-          createdAt: new Date().toISOString()
-        }, ...prev]);
-        // Use setCurrentPage directly — navigateTo checks user which isn't set yet (React batching)
-        setCurrentPage('dashboard');
-        return;
-
-      } catch (err: unknown) {
-        // Show real error to user — do NOT silently fall to demo mode
-        const msg = err instanceof Error ? err.message : 'Login failed. Check your credentials and try again.';
-        alert(`Login failed: ${msg}`);
-        return;
-      }
+    if (isGitHubOAuth || isChatGPTOAuth || isGitHub) {
+      storageRemove('idp_clerk_sid');
+      storageRemove('idp_refresh_token');
+    }
+    if (isGoogle) {
+      alert('Google login is not configured yet. Please use email/password or GitHub.');
+      return;
     }
 
-    // Backend unavailable — no mock logins. The app requires the API server.
-    throw new Error('Backend unreachable. Start the API server and try again.');
+    // ── ChatGPT OAuth callback — real user id from backend ──
+    if (isChatGPTOAuth) {
+      // Format: __oauth__<jwt>__<email>__<name>__<avatar>__<id>__
+      const parts = email.split('__');
+      const jwt = parts[2] || '';
+      const cgEmail = parts[3] || '';
+      const cgName = parts[4] || 'Developer';
+      const cgAvatar = parts[5] || '';
+      const cgId = parts[6] || jwtSubject(jwt);
+
+      if (!jwt) {
+        alert('ChatGPT OAuth failed — no token received. Please try again.');
+        return;
+      }
+
+      const oauthUser: User = {
+        id: cgId || 'cg_oauth',
+        name: cgName,
+        email: cgEmail,
+        avatarUrl: cgAvatar || avatarDataUri(cgName),
+        role: 'admin',
+        connectedGithub: '',
+        connectedVercel: false,
+        connectedNetlify: false,
+      };
+
+      storageSet('idp_jwt', jwt);
+      setUser(oauthUser);
+
+      setAuditLogs(prev => [{
+        id: 'a_' + Math.random().toString(36).substr(2, 9),
+        userId: oauthUser.id, userName: oauthUser.name,
+        action: 'USER_LOGIN',
+        details: 'Signed in via ChatGPT OAuth. ChatGPT plan connected for AI features.',
+        createdAt: new Date().toISOString()
+      }, ...prev]);
+      setCurrentPage('dashboard');
+      return;
+    }
+
+    // ── GitHub OAuth callback — token + user info packed into email param ──
+    if (isGitHubOAuth) {
+      // Format: __oauth__<jwt>__<email>__<name>__<avatar>__<username>__
+      const parts = email.split('__');
+      // parts: ['', 'oauth', jwt, email, name, avatar, username, '']
+      const jwt = parts[2] || '';
+      const ghEmail = parts[3] || '';
+      const ghName = parts[4] || 'Developer';
+      const ghAvatar = parts[5] || '';
+      const ghUsername = parts[6] || '';
+
+      if (!jwt) {
+        alert('GitHub OAuth failed — no token received. Please try again.');
+        return;
+      }
+
+      const oauthUser: User = {
+        id: jwtSubject(jwt) || 'gh_oauth_' + ghUsername,
+        name: ghName,
+        email: ghEmail,
+        avatarUrl: ghAvatar || avatarDataUri(ghName),
+        role: 'admin',
+        connectedGithub: ghUsername,
+        connectedVercel: false,
+        connectedNetlify: false,
+      };
+
+      storageSet('idp_jwt', jwt);
+      setUser(oauthUser);
+
+      setAuditLogs(prev => [{
+        id: 'a_' + Math.random().toString(36).substr(2, 9),
+        userId: oauthUser.id, userName: oauthUser.name,
+        action: 'USER_LOGIN',
+        details: 'Signed in via GitHub OAuth. GitHub integration auto-configured.',
+        createdAt: new Date().toISOString()
+      }, ...prev]);
+      setCurrentPage('dashboard');
+      return;
+    }
+
+    if (isGitHub) {
+      // Legacy PAT login (kept for backwards compatibility)
+      const ghResult = await api.auth.loginGithub(email);
+      if (!ghResult.access_token) {
+        alert('GitHub login succeeded but no session was created. Please try email/password login instead.');
+        return;
+      }
+      const apiUser: User = {
+        id: ghResult.user.id,
+        name: ghResult.user.name || ghResult.github_username || 'Developer',
+        email: ghResult.user.email,
+        avatarUrl: ghResult.avatar_url || avatarDataUri(ghResult.user.name || ghResult.github_username || 'Developer'),
+        role: (ghResult.user.role as 'admin' | 'developer' | 'operator') || 'admin',
+        connectedGithub: ghResult.github_username || 'connected',
+        connectedVercel: false,
+        connectedNetlify: false,
+      };
+      storageSet('idp_jwt', ghResult.access_token);
+      setUser(apiUser);
+
+      try {
+        await api.auth.githubSetup(email);
+      } catch {
+        // Setup is best-effort — login still succeeds
+      }
+
+      setAuditLogs(prev => [{
+        id: 'a_' + Math.random().toString(36).substr(2, 9),
+        userId: apiUser.id, userName: apiUser.name,
+        action: 'USER_LOGIN',
+        details: 'Signed in via GitHub PAT. GitHub integration auto-configured.',
+        createdAt: new Date().toISOString()
+      }, ...prev]);
+      setCurrentPage('dashboard');
+      return;
+    }
+
+    // Email + password login
+    const result: EmailSession = session ?? await api.auth.login(email, passwordOrProvider || '');
+    const token = result.access_token;
+    if (result.clerkId) storageSet('idp_clerk_sid', result.clerkId);
+    else storageRemove('idp_clerk_sid');
+    storageSet('idp_jwt', token);
+    if (result.refresh_token) storageSet('idp_refresh_token', result.refresh_token);
+    else storageRemove('idp_refresh_token');
+
+    const payloadB64 = token.split('.')[1];
+    const payload = JSON.parse(atob(payloadB64.replace(/-/g, '+').replace(/_/g, '/')));
+    const githubUsername = payload.user_metadata?.user_name || payload.user_metadata?.preferred_username || '';
+    const displayName =
+      result.user?.name || payload.name ||
+      payload.user_metadata?.full_name ||
+      payload.user_metadata?.name ||
+      payload.email ||
+      email ||
+      'Developer';
+
+    const apiUser: User = {
+      id: result.user?.id || payload.sub || payload.user_id || 'u_api',
+      name: displayName,
+      email: result.user?.email || payload.email || email,
+      avatarUrl: payload.user_metadata?.avatar_url || payload.avatar_url || avatarDataUri(displayName),
+      role: (result.user?.role || payload.user_metadata?.role || 'member') as User['role'],
+      connectedGithub: githubUsername || payload.connected_github || '',
+      connectedVercel: Boolean(payload.connected_vercel),
+      connectedNetlify: Boolean(payload.connected_netlify),
+    };
+    setUser(apiUser);
+    setAuditLogs(prev => [{
+      id: 'a_' + Math.random().toString(36).substr(2, 9),
+      userId: apiUser.id, userName: apiUser.name,
+      action: 'USER_LOGIN', details: 'Signed in via Email.',
+      createdAt: new Date().toISOString()
+    }, ...prev]);
+    // Use setCurrentPage directly — navigateTo checks user which isn't set yet (React batching)
+    setCurrentPage('dashboard');
+    return;
   };
 
   const logoutUser = () => {
+    // Start the authenticated request before clearing credentials. Never retry
+    // a logout against a session established later in this tab.
+    const sid = clerkSession();
+    if (storageGet('idp_jwt')) {
+      void api.auth.logout().catch(() => {
+        if (!storageGet('idp_jwt')) window.dispatchEvent(new Event('aether:logout-unconfirmed'));
+      }).finally(() => {
+        if (sid) void emailDriver().then(driver => driver.signOut(sid)).catch(() => {});
+      });
+    }
+    storageRemove('idp_clerk_sid');
     disconnectWebSocket();
     invalidateReads();
     refreshVersion.current++;

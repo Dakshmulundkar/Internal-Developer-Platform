@@ -198,40 +198,17 @@ async def health_check() -> dict:
 active_connections: dict[str, WebSocket] = {}
 
 
-import time as _time
-
-_ws_user_cache: dict[str, tuple[float, str | None]] = {}
-_WS_USER_CACHE_TTL = 30.0
-
-
 async def _resolve_ws_user(token: str | None) -> str | None:
-    """Validate the JWT passed as a query param and return the user_id (or None).
-
-    A fresh, session-free Supabase client is used per connection so a leaked
-    session from another user can never corrupt the lookup (this was the cause
-    of the intermittent ``GET /auth/v1/user -> 403`` / WS 403 rejections). The
-    result is cached per token for 30s because the frontend reconnects with the
-    same token on retries / tab switches.
-    """
+    """Share HTTP identity validation and sign-out invalidation with sockets."""
     if not token:
         return None
-    entry = _ws_user_cache.get(token)
-    if entry and (_time.monotonic() - entry[0]) < _WS_USER_CACHE_TTL:
-        return entry[1]
-
-    resolved: str | None = None
+    from dependencies import _load_identity
     try:
-        from database import get_auth_client
-        response = await run_in_threadpool(lambda: get_auth_client().auth.get_user(token))
-        user = response.user
-        resolved = str(user.id) if user else None
+        user = await run_in_threadpool(_load_identity, token)
+        return str(user.id) if user else None
     except Exception:
-        resolved = None
+        return None
 
-    if len(_ws_user_cache) > 4096:
-        _ws_user_cache.clear()
-    _ws_user_cache[token] = (_time.monotonic(), resolved)
-    return resolved
 
 
 @app.websocket("/ws/{user_id}")

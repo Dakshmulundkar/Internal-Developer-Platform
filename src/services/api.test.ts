@@ -25,6 +25,29 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('email sessions', () => {
+  it('sends the current bearer immediately and never retries logout under another session', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ detail: 'Expired' }, { status: 401 }));
+    const pending = api.auth.logout();
+    session = 'second';
+    await expect(pending).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      method: 'POST', keepalive: true, headers: { Authorization: 'Bearer first' },
+    });
+  });
+
+  it('propagates duplicate and invalid-password messages to the form without refreshing', async () => {
+    const duplicate = 'An account with this email already exists. Please sign in.';
+    fetchMock.mockResolvedValueOnce(Response.json({ detail: duplicate }, { status: 409 }));
+    await expect(api.auth.register('qa@example.org', 'password', 'Test')).rejects.toThrow(duplicate);
+    const invalid = 'Invalid email or password.';
+    fetchMock.mockResolvedValueOnce(Response.json({ detail: invalid }, { status: 401 }));
+    await expect(api.auth.login('qa@example.org', 'incorrect')).rejects.toThrow(invalid);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('dashboard reads', () => {
   const recent = {
     ...snapshot,

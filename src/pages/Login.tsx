@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { isApiAvailable, api } from '../services/api';
 import { apiUrl } from '../services/endpoints';
+import { emailDriver, emailProvider } from '../services/emailAuth';
 import { Terminal, Lock, Mail, User, Loader2, Sun, Moon, Monitor, Eye, EyeOff } from 'lucide-react';
 import { SiGithub, SiOpenai } from 'react-icons/si';
 import './Login.css';
@@ -14,6 +15,17 @@ export const Login: React.FC = () => {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState('');
+  const [clerkEnabled, setClerkEnabled] = useState(false);
+  const [legacy, setLegacy] = useState(false);
+  const [verify, setVerify] = useState(false);
+  const [code, setCode] = useState('');
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (isApiAvailable()) void emailProvider().then(key => setClerkEnabled(Boolean(key))).catch(() => {});
+    const warn = () => setError('Signed out here. We could not confirm server sign-out. Check your connection.');
+    window.addEventListener('aether:logout-unconfirmed', warn);
+    return () => window.removeEventListener('aether:logout-unconfirmed', warn);
+  }, []);
   const [loading, setLoading] = useState(false);
   const [githubLoading, setGithubLoading] = useState(false);
   const [chatgptLoading, setChatgptLoading] = useState(false);
@@ -108,49 +120,57 @@ export const Login: React.FC = () => {
     window.location.href = apiUrl('/auth/chatgpt/oauth');
   };
 
-  const handleSignIn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    if (!email) { setError('Email is required.'); return; }
-    if (password.length < 6) { setError('Password must be at least 6 characters.'); return; }
-    setLoading(true);
-    try {
-      await loginUser(email, password);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Sign in failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleSignUp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    if (!name.trim()) { setError('Name is required.'); return; }
-    if (!email) { setError('Email is required.'); return; }
-    if (password.length < 6) { setError('Password must be at least 6 characters.'); return; }
-    setLoading(true);
-    try {
-      if (isApiAvailable()) {
-        await api.auth.register(email, password, name.trim());
-        await loginUser(email, password);
-      } else {
-        await loginUser(email, password);
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Sign up failed.';
-      if (msg.includes('confirm') || msg.includes('verification') || msg.includes('email')) {
-        setError('Account created! Check your email for a confirmation link, then sign in.');
-        setMode('signin');
-      } else {
-        setError(msg);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const signingUp = mode === 'signup';
+
+  const handleEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    if (signingUp && !name.trim()) { setError('Name is required.'); return; }
+    if (!email) { setError('Email is required.'); return; }
+    if (!verify && password.length < 6) { setError('Password must be at least 6 characters.'); return; }
+    setLoading(true);
+    try {
+      if (!isApiAvailable()) throw Error('Email sign-in is unavailable.');
+      const key = await emailProvider();
+      if (key && !legacy) {
+        const result = await (await emailDriver()).submit({
+          signup: signingUp, email, name: name.trim(), password, code: verify ? code.trim() : undefined,
+        });
+        if (result === 'code') {
+          setVerify(true);
+          setPassword('');
+          setCode('');
+          return;
+        }
+        await loginUser(email, undefined, result);
+      } else if (signingUp) {
+        const result = await api.auth.register(email, password, name.trim());
+        if (!result.access_token) {
+          setMode('signin');
+          setNotice('Check your email for a confirmation link, then sign in.');
+          setPassword('');
+          return;
+        }
+        await loginUser(email, undefined, { ...result, access_token: result.access_token });
+      } else {
+        await loginUser(email, password);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not sign in. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resetForm = () => {
+    setShowPassword(false);
+    setError('');
+    setNotice('');
+    setCode('');
+    setVerify(false);
+    setPassword('');
+  };
 
   if (githubLoading || chatgptLoading) {
     return (
@@ -186,10 +206,10 @@ export const Login: React.FC = () => {
           <p>{signingUp ? 'Get started with Aether Developer Portal.' : 'Sign in to Aether Developer Portal.'}</p>
           <div className="portal-segments" role="group" aria-label="Account access">
             {(['signin', 'signup'] as const).map(value => (
-              <button key={value} aria-pressed={mode === value} onClick={() => {
+              <button key={value} disabled={loading} aria-pressed={mode === value} onClick={() => {
                 setMode(value);
-                setShowPassword(false);
-                setError('');
+                setLegacy(false);
+                resetForm();
               }}>{value === 'signin' ? 'Sign In' : 'Sign Up'}</button>
             ))}
           </div>
@@ -207,41 +227,67 @@ export const Login: React.FC = () => {
           )}
 
           <div className="auth-divider">or continue with email</div>
+          {clerkEnabled && !signingUp && (
+            <button type="button" className="text-xs underline" disabled={loading}
+              onClick={() => { resetForm(); setLegacy(!legacy); }}>
+              {legacy ? 'Return to Clerk email sign-in' : 'Use an existing Aether password'}
+            </button>
+          )}
           {error && <p className="auth-error" role="alert">{error}</p>}
-
-          <form onSubmit={signingUp ? handleSignUp : handleSignIn}>
-            {signingUp && (
-              <label>Full Name
+          {notice && <p role="status">{notice}</p>}
+          <form onSubmit={handleEmail}>
+            {verify ? <>
+              <label>Verification code sent to {email}
                 <span className="auth-input">
-                  <User size={16} />
-                  <input type="text" required autoComplete="name" value={name}
-                    onChange={e => setName(e.target.value)} placeholder="Your name" />
+                  <input required autoComplete="one-time-code" inputMode="numeric" value={code}
+                    onChange={e => setCode(e.target.value)} />
                 </span>
               </label>
-            )}
-            <label>Email
-              <span className="auth-input">
-                <Mail size={16} />
-                <input type="email" required autoComplete="email" value={email}
-                  onChange={e => setEmail(e.target.value)} placeholder="you@company.com" />
-              </span>
-            </label>
-            <div>
-              <label htmlFor="auth-password">Password</label>
-              <div className="auth-input">
-                <Lock size={16} />
-                <input id="auth-password" type={showPassword ? 'text' : 'password'} required value={password}
-                  onChange={e => setPassword(e.target.value)} autoComplete={signingUp ? 'new-password' : 'current-password'}
-                  placeholder={signingUp ? 'Min 6 characters' : '••••••••'} />
-                <button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  onClick={() => setShowPassword(!showPassword)}>
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
+              <button type="button" disabled={loading} onClick={async () => {
+                setLoading(true);
+                setError('');
+                try {
+                  await (await emailDriver()).resend(signingUp);
+                  setNotice('New code sent.');
+                } catch { setError('Could not resend the code. Please try again later.'); }
+                finally { setLoading(false); }
+              }}>Resend code</button>
+              <button type="button" disabled={loading} onClick={resetForm}>Change email</button>
+            </> : <>
+              {signingUp && (
+                <label>Full Name
+                  <span className="auth-input">
+                    <User size={16} />
+                    <input type="text" required autoComplete="name" value={name}
+                      onChange={e => setName(e.target.value)} placeholder="Your name" />
+                  </span>
+                </label>
+              )}
+              <label>Email
+                <span className="auth-input">
+                  <Mail size={16} />
+                  <input type="email" required autoComplete="email" value={email}
+                    onChange={e => setEmail(e.target.value)} placeholder="you@company.com" />
+                </span>
+              </label>
+              <div>
+                <label htmlFor="auth-password">Password</label>
+                <div className="auth-input">
+                  <Lock size={16} />
+                  <input id="auth-password" type={showPassword ? 'text' : 'password'} required value={password}
+                    onChange={e => setPassword(e.target.value)} autoComplete={signingUp ? 'new-password' : 'current-password'}
+                    placeholder={signingUp ? 'Min 6 characters' : '••••••••'} />
+                  <button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowPassword(!showPassword)}>
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
               </div>
-            </div>
+            </>}
+            {clerkEnabled && signingUp && <div id="clerk-captcha" />}
             <button className="portal-primary" type="submit" disabled={loading}>
               {loading && <Loader2 size={15} className="animate-spin" />}
-              {signingUp ? (loading ? 'Creating account…' : 'Create Account') : (loading ? 'Signing in…' : 'Sign In')}
+              {verify ? 'Verify code' : signingUp ? (loading ? 'Creating account…' : 'Create Account') : (loading ? 'Signing in…' : 'Sign In')}
             </button>
           </form>
         </section>

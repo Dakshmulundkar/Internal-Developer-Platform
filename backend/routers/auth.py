@@ -18,11 +18,14 @@ import urllib.parse
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from gotrue.errors import AuthApiError
 
 from config import settings
 from services.plugins.fields import encrypt
 from database import get_auth_client, supabase
-from dependencies import get_current_user
+from dependencies import forget_session, get_current_user
+from services import clerk_auth
 from models.user import GithubLoginRequest, LoginRequest, RefreshRequest, RegisterRequest, UserResponse
 from rate_limit import rate_limit
 
@@ -118,6 +121,19 @@ def _build_user_response(user) -> UserResponse:
     )
 
 
+@router.get("/email-config")
+def email_config() -> dict:
+    return {"clerk_publishable_key": clerk_auth.publishable_key()}
+
+
+@router.post("/clerk")
+def clerk_login(credentials: HTTPAuthorizationCredentials = Depends(HTTPBearer()),
+                _: None = Depends(_LOGIN_LIMIT)) -> dict:
+    """Only explicit sign-in can provision a new Clerk-backed workspace identity."""
+    user = clerk_auth.identity(credentials.credentials, provision=True)
+    return _build_user_response(user).model_dump()
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 def register(body: RegisterRequest, _: None = Depends(_REGISTER_LIMIT)) -> dict:
     """Create a new user account.
@@ -126,6 +142,8 @@ def register(body: RegisterRequest, _: None = Depends(_REGISTER_LIMIT)) -> dict:
     Supabase may require e-mail confirmation depending on project settings;
     the access_token will be None until the address is verified in that case.
     """
+    if clerk_auth.publishable_key():
+        raise HTTPException(409, "Use the current email sign-up form. Please reload this page.")
     try:
         response = get_auth_client().auth.sign_up(
             {
@@ -137,7 +155,12 @@ def register(body: RegisterRequest, _: None = Depends(_REGISTER_LIMIT)) -> dict:
             }
         )
     except Exception as exc:
-        logger.error("Registration failed: %s", exc)
+        if isinstance(exc, AuthApiError) and (
+            exc.code in {"user_already_exists", "email_exists"}
+            or str(exc).lower().strip(".") == "user already registered"
+        ):
+            raise HTTPException(409, "An account with this email already exists. Please sign in.") from exc
+        logger.warning("Registration failed (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Registration failed. Please check your details and try again.",
@@ -149,13 +172,10 @@ def register(body: RegisterRequest, _: None = Depends(_REGISTER_LIMIT)) -> dict:
             detail="Registration failed — no user returned by Supabase.",
         )
 
-    access_token: str | None = None
-    if response.session is not None:
-        access_token = response.session.access_token
-
     return {
         "user": _build_user_response(response.user).model_dump(),
-        "access_token": access_token,
+        "access_token": response.session.access_token if response.session else None,
+        "refresh_token": response.session.refresh_token if response.session else None,
     }
 
 
@@ -170,7 +190,7 @@ def login(body: LoginRequest, _: None = Depends(_LOGIN_LIMIT)) -> dict:
             {"email": body.email, "password": body.password}
         )
     except Exception as exc:
-        logger.warning("Login failed for %s: %s", body.email, exc)
+        logger.warning("Password login failed (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
@@ -609,18 +629,23 @@ def refresh(body: RefreshRequest, _: None = Depends(_REFRESH_LIMIT)) -> dict:
 
 
 @router.post("/logout")
-def logout() -> dict:
-    """Sign out the current user.
-
-    Supabase's ``sign_out`` invalidates the session server-side.
-    The client is responsible for discarding its local token.
-    """
+def logout(credentials: HTTPAuthorizationCredentials = Depends(HTTPBearer())) -> dict:
+    """Revoke only the session identified by the caller's bearer token."""
+    token = credentials.credentials
     try:
-        get_auth_client().auth.sign_out()
+        if clerk_auth.is_clerk_token(token):
+            clerk_auth.revoke(token)
+        else:
+            get_auth_client().auth.admin.sign_out(token, scope="local")
+    except HTTPException:
+        raise
+    except AuthApiError as exc:
+        if exc.status in (401, 403, 404):
+            raise HTTPException(401, "Invalid or expired session.") from exc
+        raise HTTPException(502, "Could not confirm sign-out. Please try again.") from exc
     except Exception as exc:
-        # Non-fatal — the client should discard its token regardless.
-        logger.warning("sign_out raised an exception (ignored): %s", exc)
-
+        raise HTTPException(502, "Could not confirm sign-out. Please try again.") from exc
+    forget_session(token)
     return {"success": True}
 
 
