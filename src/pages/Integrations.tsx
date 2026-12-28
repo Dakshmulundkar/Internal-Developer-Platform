@@ -2,7 +2,7 @@ import { PluginIcon } from '../components/PluginIcon';
 import React, { useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { pluginDefinitions } from '../data/seedData';
-import { netlifyTokenUrl } from '../services/pluginSetup';
+import { setup } from '../services/pluginSetup';
 import {
   Puzzle, Search, AlertCircle, RefreshCw,
   Settings, Trash2, Plus, ShieldCheck, Clock
@@ -50,7 +50,8 @@ export const Integrations: React.FC = () => {
   const handleInstall = async (pluginId: string) => {
     if (installingId) return;
     // Open on the click itself so browsers keep the user gesture during setup.
-    if (pluginId === 'plugin-netlify') window.open(netlifyTokenUrl, '_blank', 'noopener,noreferrer');
+    const guide = setup[pluginId.replace(/^plugin-/, '')];
+    if (guide?.createOnConnect && guide.link) window.open(guide.link, '_blank', 'noopener,noreferrer');
     setInstallingId(pluginId);
     setInstallError('');
     try {
@@ -165,6 +166,7 @@ export const Integrations: React.FC = () => {
             const installation = installations.get(def.id);
             const isInstalled = !!installation;
             const isInstalling = installingId === def.id;
+            const credential = setup[def.id.replace(/^plugin-/, '')]?.createOnConnect;
 
             return (
               <div key={def.id} className={`plugin-card portal-panel ${
@@ -259,7 +261,7 @@ export const Integrations: React.FC = () => {
                   ) : (
                     <button
                       onClick={() => handleInstall(def.id)}
-                      title={def.id === 'plugin-netlify' ? 'Opens Netlify token creation in a new tab' : undefined}
+                      title={credential ? `Opens ${def.name} ${credential} creation in a new tab` : undefined}
                       disabled={!!installingId}
                       className="flex items-center gap-1.5 text-xs font-medium portal-primary disabled:opacity-60 px-3 py-1.5 rounded-lg transition-all"
                     >

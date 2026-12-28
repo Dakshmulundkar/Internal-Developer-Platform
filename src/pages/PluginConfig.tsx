@@ -4,7 +4,7 @@ import { BsMicrosoft } from 'react-icons/bs';
 import { SiSlack } from 'react-icons/si';
 import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
-import { netlifyTokenName, setup } from '../services/pluginSetup';
+import { credentialName, setup } from '../services/pluginSetup';
 import { apiUrl } from '../services/endpoints';
 import { pluginDefinitions } from '../data/seedData';
 import { isApiAvailable, api } from '../services/api';
@@ -26,9 +26,9 @@ export const PluginConfig: React.FC = () => {
 
   const [apiKey, setApiKey] = useState('');
   const [copyStatus, setCopyStatus] = useState('');
-  const copyTokenName = async () => {
+  const copyCredentialName = async () => {
     try {
-      await navigator.clipboard.writeText(netlifyTokenName);
+      await navigator.clipboard.writeText(credentialName);
       setCopyStatus('Name copied');
     } catch {
       setCopyStatus('Select the name above to copy it manually.');
@@ -56,6 +56,7 @@ export const PluginConfig: React.FC = () => {
 
   useEffect(() => {
     if (installation) {
+      setCopyStatus('');
       setApiKey('');
       setShowKey(false);
       setBaseUrl(installation.baseUrl || '');
@@ -210,10 +211,12 @@ export const PluginConfig: React.FC = () => {
         </h3>
 
         <p className="text-xs text-zinc-400 leading-relaxed">{guide?.help}
-          {guide?.link && <a href={guide.link} target="_blank" rel="noreferrer" className="ml-1 text-zinc-200 underline">{id === 'netlify' ? 'Create Netlify token ↗' : 'Open account settings'}</a>}
+          {guide?.link && <a href={guide.link} target="_blank" rel="noopener noreferrer" className="ml-1 text-zinc-200 underline">
+            {guide.createOnConnect ? `Create ${definition.name} ${guide.createOnConnect} ↗` : 'Open account settings'}
+          </a>}
         </p>
-        {id === 'netlify' && <div className="flex flex-wrap items-center gap-2 text-xs">
-          <button type="button" className="portal-secondary px-3 py-2" onClick={copyTokenName}>Copy token name</button>
+        {guide?.createOnConnect && <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button type="button" className="portal-secondary px-3 py-2" onClick={copyCredentialName}>Copy {guide.createOnConnect} name</button>
           <span role="status" className="text-zinc-400">{copyStatus}</span>
         </div>}
         <fieldset disabled={working} onChange={() => setSaveSuccess(false)} className="space-y-3 text-xs min-w-0">

@@ -6,14 +6,14 @@ type Setup = {
   selector?: string;
   required?: string[];
   link?: string;
+  createOnConnect?: 'token' | 'API key';
   webhook?: string;
 };
 
 const aws = { key: 'AWS secret access key', required: ['access_key_id', 'region'] };
 const github = { key: 'GitHub access token', link: 'https://github.com/settings/tokens' };
 const azure = { key: 'Azure DevOps personal access token' };
-export const netlifyTokenUrl = 'https://app.netlify.com/user/applications/personal';
-export const netlifyTokenName = 'Aeither IDP';
+export const credentialName = 'Aeither IDP';
 
 export const setup: Record<string, Setup> = {
   github: { ...github, help: 'Use the existing GitHub connection or a token for the repositories you want to access.' },
@@ -22,13 +22,26 @@ export const setup: Record<string, Setup> = {
   bitbucket: { key: 'Bitbucket API token', help: 'Pair an API token with your Atlassian account email. Leave the email blank only for bearer tokens.' },
   'azure-repos': { ...azure, help: 'Use a token with code read access. Enter the organization name without the URL.', required: ['org'] },
   'azure-devops': { ...azure, help: 'Allow access to builds in your Azure DevOps project.', required: ['org', 'project'] },
-  vercel: { key: 'Vercel access token', help: 'Create a token for the team that owns the project. Allow access to projects and deployments. Save it here, then select your Vercel team when importing.', link: 'https://vercel.com/account/tokens', webhook: 'vercel' },
-  netlify: { key: 'Netlify personal access token', help: `In Netlify, enter “${netlifyTokenName}” as the description. Choose an expiration date for better security or select “No expiration”. Allow team access if required, generate the token, then paste it below.`, link: netlifyTokenUrl, webhook: 'netlify' },
+  vercel: {
+    key: 'Vercel access token', createOnConnect: 'token', webhook: 'vercel',
+    link: 'https://vercel.com/account/tokens',
+    help: `Name the token “${credentialName}” and select the team that owns your project. Choose an expiration, click Create, then copy the token and paste it below.`,
+  },
+  netlify: {
+    key: 'Netlify personal access token', createOnConnect: 'token', webhook: 'netlify',
+    link: 'https://app.netlify.com/user/applications/personal',
+    help: `In Netlify, enter “${credentialName}” as the description. Choose an expiration date for better security or select “No expiration”. Allow team access if required, generate the token, then paste it below.`,
+  },
   aws: { ...aws, help: 'Use an IAM key with read access to CodeDeploy deployments in the selected region.' },
   cloudwatch: { ...aws, help: 'Allow the IAM identity to describe CloudWatch alarms in this region.' },
   gcp: { help: 'Paste a service account JSON key with Cloud Deploy read access. Choose the project and region that contain your pipelines.', required: ['service_account_json','project_id','region'] },
   heroku: { key: 'Heroku API key', help: 'Use the key from account settings. Enter an app name to limit the releases shown.' },
-  render: { key: 'Render API key', link: 'https://dashboard.render.com/u/settings?add-api-key=', help: 'Allow service and deployment reads, plus deployment writes for recovery. Leave service IDs blank to match the selected project’s repository and branch.', selector: 'Render service IDs (optional, comma-separated)' },
+  render: {
+    key: 'Render API key', createOnConnect: 'API key',
+    link: 'https://dashboard.render.com/u/settings?add-api-key',
+    help: `Name the key “${credentialName}” and select your workspace. Give Services and Deploys read access. For rollbacks, set Deploys to Read & write. Create the key and paste it below. Leave service IDs blank to match by repository and branch.`,
+    selector: 'Render service IDs (optional, comma-separated)',
+  },
   railway: { key: 'Railway account token', help: 'Use an account token that can read your Railway projects and deployments.' },
   grafana: { key: 'Service account token', url: 'https://your-stack.grafana.net', help: 'Use the Grafana instance URL and give the service account read access to dashboards and alerts.', webhook: 'grafana' },
   newrelic: { key: 'New Relic user key', help: 'Use a user key beginning with NRAK. Include an account ID to fetch violations.' },
