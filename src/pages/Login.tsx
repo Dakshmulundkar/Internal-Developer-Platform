@@ -15,6 +15,16 @@ export const Login: React.FC = () => {
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [step, setStep] = useState<'account' | 'confirm' | 'forgot' | 'reset'>('account');
+  const [code, setCode] = useState('');
+  const [cooldown, setCooldown] = useState(0);
+  const verifying = step === 'confirm' || step === 'reset';
+  const account = step === 'account';
+  useEffect(() => {
+    if (!cooldown) return;
+    const timer = window.setTimeout(() => setCooldown(value => Math.max(0, value - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [cooldown]);
   useEffect(() => {
     const warn = () => setError('Signed out here. We could not confirm server sign-out. Check your connection.');
     window.addEventListener('aether:logout-unconfirmed', warn);
@@ -116,22 +126,56 @@ export const Login: React.FC = () => {
 
   const signingUp = mode === 'signup';
 
+  const enterCode = (purpose: 'confirm' | 'reset') => {
+    setStep(purpose);
+    setCode('');
+    setPassword('');
+    setShowPassword(false);
+    setCooldown(60);
+  };
+
+  const resend = async () => {
+    if (loading || cooldown) return;
+    setLoading(true);
+    setError('');
+    setNotice('');
+    try {
+      if (step === 'confirm') await api.auth.resendSignup(email);
+      else await api.auth.forgotPassword(email);
+      setCode('');
+      setNotice('Check your inbox and spam folder for the latest code.');
+      setCooldown(60);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not resend the code.');
+    } finally { setLoading(false); }
+  };
+
   const handleEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setNotice('');
-    if (signingUp && !name.trim()) { setError('Name is required.'); return; }
+    if (account && signingUp && !name.trim()) { setError('Name is required.'); return; }
     if (!email) { setError('Email is required.'); return; }
-    if (password.length < 6) { setError('Password must be at least 6 characters.'); return; }
+    if (verifying && !/^[0-9]{6,10}$/.test(code)) { setError('Enter the code from your email.'); return; }
+    if ((account || step === 'reset') && password.length < 6) { setError('Password must be at least 6 characters.'); return; }
     setLoading(true);
     try {
       if (!isApiAvailable()) throw Error('Email sign-in is unavailable.');
-      if (signingUp) {
+      if (step === 'forgot') {
+        await api.auth.forgotPassword(email);
+        enterCode('reset');
+      } else if (step === 'reset') {
+        await api.auth.resetPassword(email, code, password);
+        resetForm();
+        setMode('signin');
+        setNotice('Password updated. Sign in with your new password.');
+      } else if (step === 'confirm') {
+        const session = await api.auth.verifySignup(email, code);
+        await loginUser(email, undefined, session);
+      } else if (signingUp) {
         const result = await api.auth.register(email, password, name.trim());
         if (!result.access_token) {
-          setMode('signin');
-          setNotice('Check your email for a confirmation link, then sign in.');
-          setPassword('');
+          enterCode('confirm');
           return;
         }
         await loginUser(email, undefined, { ...result, access_token: result.access_token });
@@ -139,13 +183,19 @@ export const Login: React.FC = () => {
         await loginUser(email, password);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not sign in. Please try again.');
+      if (account && !signingUp && (err as { status?: number })?.status === 403) {
+        enterCode('confirm');
+        setCooldown(0);
+      } else setError(err instanceof Error ? err.message : 'Could not sign in. Please try again.');
     } finally {
       setLoading(false);
     }
   };
 
   const resetForm = () => {
+    setStep('account');
+    setCode('');
+    setCooldown(0);
     setShowPassword(false);
     setError('');
     setNotice('');
@@ -182,6 +232,13 @@ export const Login: React.FC = () => {
       </div>
       <div className="auth-body">
         <section className="portal-panel auth-card" aria-label="Aether Developer Portal">
+          {!account && <>
+            <h1>{step === 'confirm' ? 'Verify your email' : step === 'forgot' ? 'Forgot password?' : 'Reset your password'}</h1>
+            <p className="auth-instructions">{step === 'forgot' ? 'Enter your email to request a reset code.'
+              : step === 'confirm' ? `Enter the verification code sent to ${email}.`
+              : `If an account exists for ${email}, check your inbox for a reset code.`}</p>
+          </>}
+          {account && <>
           <h1>{signingUp ? 'Create your account' : 'Welcome back'}</h1>
           <p>{signingUp ? 'Get started with Aether Developer Portal.' : 'Sign in to Aether Developer Portal.'}</p>
           <div className="portal-segments" role="group" aria-label="Account access">
@@ -206,10 +263,11 @@ export const Login: React.FC = () => {
           )}
 
           <div className="auth-divider">or continue with email</div>
+          </>}
           {error && <p className="auth-error" role="alert">{error}</p>}
           {notice && <p role="status">{notice}</p>}
           <form onSubmit={handleEmail}>
-            {signingUp && (
+            {account && signingUp && (
               <label>Full Name
                 <span className="auth-input">
                   <User size={16} />
@@ -218,30 +276,44 @@ export const Login: React.FC = () => {
                 </span>
               </label>
             )}
-            <label>Email
+            {verifying ? <label>Email code
+              <span className="auth-input">
+                <Mail size={16} />
+                <input autoFocus inputMode="numeric" autoComplete="one-time-code" required maxLength={10}
+                  value={code} placeholder="Enter code" onChange={e => setCode(e.target.value.replace(/\D/g, ''))} />
+              </span>
+            </label> : <label>Email
               <span className="auth-input">
                 <Mail size={16} />
                 <input type="email" required autoComplete="email" value={email}
                   onChange={e => setEmail(e.target.value)} placeholder="you@company.com" />
               </span>
-            </label>
-            <div>
-              <label htmlFor="auth-password">Password</label>
+            </label>}
+            {(account || step === 'reset') && <div>
+              <label htmlFor="auth-password">{step === 'reset' ? 'New password' : 'Password'}</label>
               <div className="auth-input">
                 <Lock size={16} />
                 <input id="auth-password" type={showPassword ? 'text' : 'password'} required value={password}
-                  onChange={e => setPassword(e.target.value)} autoComplete={signingUp ? 'new-password' : 'current-password'}
+                  onChange={e => setPassword(e.target.value)} autoComplete={signingUp || step === 'reset' ? 'new-password' : 'current-password'}
                   placeholder={signingUp ? 'Min 6 characters' : '••••••••'} />
                 <button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowPassword(!showPassword)}>
                   {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
               </div>
-            </div>
+            </div>}
+            {account && !signingUp && <button className="auth-link" type="button" disabled={loading}
+              onClick={() => { resetForm(); setStep('forgot'); }}>Forgot password?</button>}
             <button className="portal-primary" type="submit" disabled={loading}>
               {loading && <Loader2 size={15} className="animate-spin" />}
-              {signingUp ? (loading ? 'Creating account…' : 'Create Account') : (loading ? 'Signing in…' : 'Sign In')}
+              {step === 'confirm' ? 'Verify email' : step === 'forgot' ? 'Send reset code' : step === 'reset'
+                ? 'Update password' : signingUp ? (loading ? 'Creating account…' : 'Create Account') : (loading ? 'Signing in…' : 'Sign In')}
             </button>
+            {!account && <div className="auth-actions">
+              <button className="auth-link" type="button" disabled={loading} onClick={() => { resetForm(); setMode('signin'); }}>Back to sign in</button>
+              {verifying && <button className="auth-link" type="button" disabled={loading || cooldown > 0}
+                onClick={resend}>{cooldown ? `Resend in ${cooldown}s` : 'Resend code'}</button>}
+            </div>}
           </form>
         </section>
       </div>

@@ -26,6 +26,7 @@ from services.plugins.fields import encrypt
 from database import get_auth_client, supabase
 from dependencies import forget_session, get_current_user
 from models.user import GithubLoginRequest, LoginRequest, RefreshRequest, RegisterRequest, UserResponse
+from models.user import EmailRequest, EmailCode, PasswordReset
 from rate_limit import rate_limit
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _LOGIN_LIMIT = rate_limit(max_requests=20, window_seconds=60)
+_SEND_LIMIT = rate_limit(max_requests=5, window_seconds=60)
+_VERIFY_LIMIT = rate_limit(max_requests=8, window_seconds=60)
 _REGISTER_LIMIT = rate_limit(max_requests=10, window_seconds=60)
 _REFRESH_LIMIT = rate_limit(max_requests=120, window_seconds=60)
 _GITHUB_LIMIT = rate_limit(max_requests=15, window_seconds=60)
@@ -120,6 +123,76 @@ def _build_user_response(user) -> UserResponse:
     )
 
 
+def _mail_error(exc: Exception):
+    if isinstance(exc, AuthApiError) and exc.status == 429:
+        raise HTTPException(429, "Too many requests. Wait before requesting a new code.") from exc
+    raise HTTPException(503, "Email delivery is unavailable. Try again later.") from exc
+
+
+@router.post("/resend-signup")
+def resend_signup(body: EmailRequest, _: None = Depends(_SEND_LIMIT)):
+    try:
+        get_auth_client().auth.resend({"type": "signup", "email": body.email})
+    except Exception as exc:
+        _mail_error(exc)
+    return {"success": True}
+
+
+@router.post("/forgot-password")
+def forgot_password(body: EmailRequest, _: None = Depends(_SEND_LIMIT)):
+    try:
+        get_auth_client().auth.reset_password_for_email(body.email)
+    except AuthApiError as exc:
+        if exc.code not in {"user_not_found", "email_not_confirmed"}:
+            _mail_error(exc)
+    except Exception as exc:
+        _mail_error(exc)
+    return {"success": True}
+
+
+def _verify_code(client, body: EmailCode, purpose: str):
+    try:
+        result = client.verify_otp({"type": purpose, "email": body.email, "token": body.code})
+    except AuthApiError as exc:
+        if exc.status == 429:
+            raise HTTPException(429, "Too many attempts. Please wait and try again.") from exc
+        raise HTTPException(400, "Invalid or expired code. Request a new one if needed.") from exc
+    except Exception as exc:
+        raise HTTPException(503, "Could not verify the code. Try again later.") from exc
+    if not result.session or not result.user or (result.user.email or "").lower() != body.email.lower():
+        raise HTTPException(400, "Could not verify this email address.")
+    return result
+
+
+@router.post("/verify-signup")
+def verify_signup(body: EmailCode, _: None = Depends(_VERIFY_LIMIT)):
+    result = _verify_code(get_auth_client().auth, body, "signup")
+    return {"access_token": result.session.access_token, "refresh_token": result.session.refresh_token}
+
+
+@router.post("/reset-password")
+def reset_password(body: PasswordReset, _: None = Depends(_VERIFY_LIMIT)):
+    # Only the request-scoped client holding the verified recovery session may update the password.
+    client = get_auth_client().auth
+    result = _verify_code(client, body, "recovery")
+    token = result.session.access_token
+    changed = False
+    try:
+        if (result.user.user_metadata or {}).get("provider") in {"github", "chatgpt"}:
+            raise HTTPException(400, "Use your original sign-in provider for this account.")
+        client.update_user({"password": body.password})
+        changed = True
+    except AuthApiError as exc:
+        raise HTTPException(400, "Choose a different password and request a new code.") from exc
+    finally:
+        try:
+            client.admin.sign_out(token, scope="global" if changed else "local")
+        except Exception:
+            logger.warning("Could not confirm recovery session sign-out")
+        forget_session(token)
+    return {"success": True}
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 def register(body: RegisterRequest, _: None = Depends(_REGISTER_LIMIT)) -> dict:
     """Create a new user account.
@@ -144,6 +217,8 @@ def register(body: RegisterRequest, _: None = Depends(_REGISTER_LIMIT)) -> dict:
             or str(exc).lower().strip(".") == "user already registered"
         ):
             raise HTTPException(409, "An account with this email already exists. Please sign in.") from exc
+        if isinstance(exc, AuthApiError) and (exc.status == 429 or exc.code == "email_address_not_authorized"):
+            _mail_error(exc)
         logger.warning("Registration failed (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -174,6 +249,8 @@ def login(body: LoginRequest, _: None = Depends(_LOGIN_LIMIT)) -> dict:
             {"email": body.email, "password": body.password}
         )
     except Exception as exc:
+        if isinstance(exc, AuthApiError) and exc.code == "email_not_confirmed":
+            raise HTTPException(403, "Verify your email before signing in.") from exc
         logger.warning("Password login failed (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

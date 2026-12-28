@@ -76,6 +76,12 @@
 .auth-input:focus-within { border-color: var(--violet); box-shadow: 0 0 0 3px color-mix(in srgb, var(--violet) 14%, transparent); }
 .auth-input button { display: grid; place-items: center; width: 42px; height: 100%; }
 .auth-input button:hover { color: var(--ink); }
+.auth-card .auth-instructions { overflow-wrap: anywhere; margin-bottom: 20px; }
+.auth-card .auth-actions { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.auth-card .auth-link { font-size: 13px; color: var(--soft); min-height: 32px; }
+.auth-card form > .auth-link { text-align: right; margin-block: -10px; }
+.auth-card .auth-link:hover:enabled { text-decoration: underline; color: var(--ink); }
+.auth-card .auth-link:disabled { color: var(--dim); cursor: default; }
 .workspace .auth-input input {
   flex: 1 1 0%;
   width: 0;

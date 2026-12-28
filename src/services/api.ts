@@ -209,6 +209,17 @@ const auth = {
       body: JSON.stringify({ email, password, name }),
     }),
 
+  resendSignup: (email: string) =>
+    send('/auth/resend-signup', { method: 'POST', body: JSON.stringify({ email }) }, true),
+  verifySignup: (email: string, code: string) =>
+    send<{ access_token: string; refresh_token: string }>('/auth/verify-signup', {
+      method: 'POST', body: JSON.stringify({ email, code }),
+    }, true),
+  forgotPassword: (email: string) =>
+    send('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }, true),
+  resetPassword: (email: string, code: string, password: string) =>
+    send('/auth/reset-password', { method: 'POST', body: JSON.stringify({ email, code, password }) }, true),
+
   logout: () =>
     send<{ success: boolean }>('/auth/logout', { method: 'POST', keepalive: true }, true),
 
