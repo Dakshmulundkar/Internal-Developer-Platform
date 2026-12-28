@@ -25,7 +25,6 @@ from config import settings
 from services.plugins.fields import encrypt
 from database import get_auth_client, supabase
 from dependencies import forget_session, get_current_user
-from services import clerk_auth
 from models.user import GithubLoginRequest, LoginRequest, RefreshRequest, RegisterRequest, UserResponse
 from rate_limit import rate_limit
 
@@ -121,19 +120,6 @@ def _build_user_response(user) -> UserResponse:
     )
 
 
-@router.get("/email-config")
-def email_config() -> dict:
-    return {"clerk_publishable_key": clerk_auth.publishable_key()}
-
-
-@router.post("/clerk")
-def clerk_login(credentials: HTTPAuthorizationCredentials = Depends(HTTPBearer()),
-                _: None = Depends(_LOGIN_LIMIT)) -> dict:
-    """Only explicit sign-in can provision a new Clerk-backed workspace identity."""
-    user = clerk_auth.identity(credentials.credentials, provision=True)
-    return _build_user_response(user).model_dump()
-
-
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 def register(body: RegisterRequest, _: None = Depends(_REGISTER_LIMIT)) -> dict:
     """Create a new user account.
@@ -142,8 +128,6 @@ def register(body: RegisterRequest, _: None = Depends(_REGISTER_LIMIT)) -> dict:
     Supabase may require e-mail confirmation depending on project settings;
     the access_token will be None until the address is verified in that case.
     """
-    if clerk_auth.publishable_key():
-        raise HTTPException(409, "Use the current email sign-up form. Please reload this page.")
     try:
         response = get_auth_client().auth.sign_up(
             {
@@ -633,12 +617,7 @@ def logout(credentials: HTTPAuthorizationCredentials = Depends(HTTPBearer())) ->
     """Revoke only the session identified by the caller's bearer token."""
     token = credentials.credentials
     try:
-        if clerk_auth.is_clerk_token(token):
-            clerk_auth.revoke(token)
-        else:
-            get_auth_client().auth.admin.sign_out(token, scope="local")
-    except HTTPException:
-        raise
+        get_auth_client().auth.admin.sign_out(token, scope="local")
     except AuthApiError as exc:
         if exc.status in (401, 403, 404):
             raise HTTPException(401, "Invalid or expired session.") from exc

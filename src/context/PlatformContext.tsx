@@ -1,6 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { api, isApiAvailable, ensureValidSession, type ServiceDraft } from '../services/api';
-import { clerkSession, emailDriver, type EmailSession } from '../services/emailAuth';
 import { invalidateReads } from '../services/readCache';
 import { WS_BASE } from '../services/endpoints';
 import type { 
@@ -115,7 +114,7 @@ interface PlatformContextProps {
   navigateTo: (page: PageType, contextIds?: { projectId?: string; deploymentId?: string; incidentId?: string; pluginId?: string; settingsCard?: string }) => void;
   
   // Auth Actions
-  loginUser: (email: string, password?: string, session?: EmailSession) => Promise<void>;
+  loginUser: (email: string, password?: string, session?: { access_token: string; refresh_token: string | null }) => Promise<void>;
   logoutUser: () => void;
   updateUserConnections: (connections: { github?: string; vercel?: boolean; netlify?: boolean }) => void;
   
@@ -187,7 +186,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // Basic JWT expiry check (decode payload, check exp)
     try {
       const payload = JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-      if (!clerkSession() && payload.exp && payload.exp * 1000 < Date.now()) {
+      if (payload.exp && payload.exp * 1000 < Date.now()) {
         // Token expired — clear and go to login
         storageRemove('idp_jwt');
         storageRemove('idp_user');
@@ -285,7 +284,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (jwt) {
       try {
         const payload = JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-        if (clerkSession() || !payload.exp || payload.exp * 1000 > Date.now()) {
+        if (!payload.exp || payload.exp * 1000 > Date.now()) {
           return isValidPage(savedPage) ? savedPage : 'dashboard';
         }
       } catch { /* invalid jwt */ }
@@ -372,7 +371,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const me = await api.auth.me().catch((err: unknown) => {
             const status = (err as Error & { status?: number })?.status;
             if (status === 401 && !cancelled && storageGet('idp_jwt') === bootToken) {
-              storageRemove('idp_clerk_sid');
               invalidateReads();
               storageRemove('idp_jwt');
               storageRemove('idp_refresh_token');
@@ -942,7 +940,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [isApiMode, user?.id]);
 
   // Auth Operations
-  const loginUser = async (email: string, passwordOrProvider?: string, session?: EmailSession) => {
+  const loginUser = async (email: string, passwordOrProvider?: string, session?: { access_token: string; refresh_token: string | null }) => {
     const isGitHub = !email.includes('@') && passwordOrProvider === 'GitHub';
     const isGitHubOAuth = email.startsWith('__oauth__') && passwordOrProvider === 'GitHubOAuth';
     const isChatGPTOAuth = email.startsWith('__oauth__') && passwordOrProvider === 'ChatGPTOAuth';
@@ -952,7 +950,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       throw new Error('Backend unreachable. Start the API server and try again.');
     }
     if (isGitHubOAuth || isChatGPTOAuth || isGitHub) {
-      storageRemove('idp_clerk_sid');
       storageRemove('idp_refresh_token');
     }
     if (isGoogle) {
@@ -1079,10 +1076,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
 
     // Email + password login
-    const result: EmailSession = session ?? await api.auth.login(email, passwordOrProvider || '');
+    const result = session ?? await api.auth.login(email, passwordOrProvider || '');
     const token = result.access_token;
-    if (result.clerkId) storageSet('idp_clerk_sid', result.clerkId);
-    else storageRemove('idp_clerk_sid');
     storageSet('idp_jwt', token);
     if (result.refresh_token) storageSet('idp_refresh_token', result.refresh_token);
     else storageRemove('idp_refresh_token');
@@ -1091,7 +1086,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const payload = JSON.parse(atob(payloadB64.replace(/-/g, '+').replace(/_/g, '/')));
     const githubUsername = payload.user_metadata?.user_name || payload.user_metadata?.preferred_username || '';
     const displayName =
-      result.user?.name || payload.name ||
+      payload.name ||
       payload.user_metadata?.full_name ||
       payload.user_metadata?.name ||
       payload.email ||
@@ -1099,11 +1094,11 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       'Developer';
 
     const apiUser: User = {
-      id: result.user?.id || payload.sub || payload.user_id || 'u_api',
+      id: payload.sub || payload.user_id || 'u_api',
       name: displayName,
-      email: result.user?.email || payload.email || email,
+      email: payload.email || email,
       avatarUrl: payload.user_metadata?.avatar_url || payload.avatar_url || avatarDataUri(displayName),
-      role: (result.user?.role || payload.user_metadata?.role || 'member') as User['role'],
+      role: (payload.user_metadata?.role || 'member') as User['role'],
       connectedGithub: githubUsername || payload.connected_github || '',
       connectedVercel: Boolean(payload.connected_vercel),
       connectedNetlify: Boolean(payload.connected_netlify),
@@ -1123,15 +1118,11 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const logoutUser = () => {
     // Start the authenticated request before clearing credentials. Never retry
     // a logout against a session established later in this tab.
-    const sid = clerkSession();
     if (storageGet('idp_jwt')) {
       void api.auth.logout().catch(() => {
         if (!storageGet('idp_jwt')) window.dispatchEvent(new Event('aether:logout-unconfirmed'));
-      }).finally(() => {
-        if (sid) void emailDriver().then(driver => driver.signOut(sid)).catch(() => {});
       });
     }
-    storageRemove('idp_clerk_sid');
     disconnectWebSocket();
     invalidateReads();
     refreshVersion.current++;

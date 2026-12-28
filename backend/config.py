@@ -28,10 +28,6 @@ class Settings(BaseSettings):
     SUPABASE_URL: str = ""
     SUPABASE_KEY: str = ""
     SUPABASE_SERVICE_KEY: str = ""
-    # Optional email provider. Only the public key is returned to the browser.
-    CLERK_PUBLISHABLE_KEY: str = ""
-    CLERK_SECRET_KEY: str = ""
-    CLERK_EMAIL_ENABLED: bool = False
 
     # ── Webhook secrets (server-level — used to verify incoming webhooks) ─────
     VERCEL_WEBHOOK_SECRET: str = ""

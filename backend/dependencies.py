@@ -13,7 +13,6 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from database import supabase
-from services import clerk_auth
 
 logger = logging.getLogger(__name__)
 
@@ -84,10 +83,7 @@ def _load_identity(token: str):
         user = _cached_identity(token)
         if user is None:
             generation = _generation()
-            if clerk_auth.is_clerk_token(token):
-                user = clerk_auth.identity(token)
-            else:
-                user = supabase.auth.get_user(token).user
+            user = supabase.auth.get_user(token).user
             if user is not None:
                 _store_identity(token, user, generation)
         return user
