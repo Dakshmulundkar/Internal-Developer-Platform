@@ -171,7 +171,7 @@ export const Login: React.FC = () => {
     setNotice('');
     if (account && signingUp && !name.trim()) { setError('Name is required.'); return; }
     if (!email) { setError('Email is required.'); return; }
-    if (verifying && !/^[0-9]{6,10}$/.test(code)) { setError('Enter the code from your email.'); return; }
+    if (verifying && !/^[0-9]{6}$/.test(code)) { setError('Enter the latest 6-digit code from your email.'); return; }
     if ((account || step === 'reset') && password.length < 6) { setError('Password must be at least 6 characters.'); return; }
     setLoading(true);
     try {
@@ -253,8 +253,8 @@ export const Login: React.FC = () => {
             </span>
             <h1>{step === 'confirm' ? 'Verify your email' : step === 'forgot' ? 'Forgot password?' : 'Reset your password'}</h1>
             <p>{step === 'forgot' ? 'Enter your account email to get a reset code.'
-              : step === 'confirm' ? 'Enter the latest code sent to'
-              : 'If you have an account, we sent a reset code to'}
+              : step === 'confirm' ? 'Enter the latest 6-digit code sent to'
+              : 'If you have an account, we sent a 6-digit reset code to'}
               {verifying && <strong>{email}</strong>}
             </p>
           </header>}
@@ -298,8 +298,15 @@ export const Login: React.FC = () => {
             )}
             {verifying ? <label>{step === 'reset' ? 'Reset code' : 'Verification code'}
               <span className="auth-input auth-code">
-                <input autoFocus inputMode="numeric" autoComplete="one-time-code" required maxLength={10}
-                  value={code} placeholder="00000000" onChange={e => setCode(e.target.value.replace(/\D/g, ''))} />
+                <input autoFocus inputMode="numeric" autoComplete="one-time-code" required maxLength={6}
+                  value={code} placeholder="000000" onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
+                  onPaste={e => {
+                    const digits = e.clipboardData.getData('text').replace(/\D/g, '');
+                    if (digits.length < 6) return;
+                    e.preventDefault();
+                    setCode(digits.length === 6 ? digits : '');
+                    setError(digits.length === 6 ? '' : 'Use a 6-digit code. Select Resend code if your email has an older code.');
+                  }} />
               </span>
             </label> : <label>Email
               <span className="auth-input">
@@ -308,12 +315,8 @@ export const Login: React.FC = () => {
                   onChange={e => setEmail(e.target.value)} placeholder="you@company.com" />
               </span>
             </label>}
-            {(account || step === 'reset') && <div>
-              <div className="auth-password-label">
-                <label htmlFor="auth-password">{step === 'reset' ? 'New password' : 'Password'}</label>
-                {account && !signingUp && <button className="auth-link" type="button" disabled={loading}
-                  onClick={() => { resetForm(); setStep('forgot'); }}>Forgot password?</button>}
-              </div>
+            {(account || step === 'reset') && <div className="auth-password-field">
+              <label htmlFor="auth-password">{step === 'reset' ? 'New password' : 'Password'}</label>
               <div className="auth-input">
                 <Lock size={16} />
                 <input id="auth-password" type={showPassword ? 'text' : 'password'} required value={password}
@@ -324,6 +327,8 @@ export const Login: React.FC = () => {
                   {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
               </div>
+              {account && !signingUp && <button className="auth-link" type="button" disabled={loading}
+                onClick={() => { resetForm(); setStep('forgot'); }}>Forgot password?</button>}
             </div>}
             <button className="portal-primary" type="submit" disabled={loading}>
               {loading && <Loader2 size={15} className="animate-spin" />}

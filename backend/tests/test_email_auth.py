@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from pydantic import ValidationError
 from fastapi import HTTPException
 from gotrue.errors import AuthApiError
 
@@ -58,11 +59,18 @@ def test_signup_and_recovery_are_distinct(isolated):
     session = auth.verify_signup(auth.EmailCode(email=email, code="012345"))
     assert session == {"access_token": "verified", "refresh_token": "refresh"}
     isolated.verify_otp.assert_called_once_with({"type": "signup", "email": email, "token": "012345"})
-    result = auth.reset_password(auth.PasswordReset(email=email, code="23456789", password="new-pass"))
+    result = auth.reset_password(auth.PasswordReset(email=email, code="023456", password="new-pass"))
     assert result == {"success": True}
-    isolated.verify_otp.assert_called_with({"type": "recovery", "email": email, "token": "23456789"})
+    isolated.verify_otp.assert_called_with({"type": "recovery", "email": email, "token": "023456"})
     isolated.update_user.assert_called_once_with({"password": "new-pass"})
     isolated.admin.sign_out.assert_called_once_with("verified", scope="global")
+
+
+@pytest.mark.parametrize("code", ["12345", "1234567", "12345678", "12345a"])
+@pytest.mark.parametrize("model", [auth.EmailCode, auth.PasswordReset])
+def test_only_six_digits_allowed(model, code):
+    with pytest.raises(ValidationError):
+        model(email="signup@example.org", code=code, password="new-pass")
 
 
 def test_invalid_code_never_changes_password(isolated):

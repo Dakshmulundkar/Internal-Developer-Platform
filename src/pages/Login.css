@@ -90,7 +90,7 @@
 }
 .auth-recovery p { margin-top: 7px; font-size: 14px; line-height: 1.55; color: var(--dim); text-wrap: balance; }
 .auth-recovery strong { display: block; color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }
-.auth-card .auth-actions, .auth-password-label {
+.auth-card .auth-actions {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -106,7 +106,9 @@
   min-height: 40px;
 }
 .auth-actions .auth-link:only-child { margin-inline: auto; }
-.auth-password-label .auth-link { margin-block: -10px; color: var(--violet); }
+.auth-password-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.auth-password-field .auth-input { grid-column: 1 / -1; }
+.auth-password-field .auth-link { grid-area: 1 / 2; margin-block: -10px; color: var(--violet); }
 .auth-actions .auth-link:disabled { opacity: 1; font-variant-numeric: tabular-nums; }
 .auth-card .auth-link:hover:enabled { text-decoration: underline; color: var(--ink); }
 .auth-card .auth-link:disabled { color: var(--dim); cursor: default; }
@@ -169,6 +171,15 @@
   .auth-card .provider-button { height: 44px; margin-bottom: 8px; }
   .auth-card .auth-input:not(.auth-code), .auth-card .portal-primary { height: 44px; }
   .auth-card .auth-link { min-height: 44px; }
+  .auth-password-field .auth-link {
+    grid-area: auto / 1 / auto / -1;
+    justify-content: center;
+    margin: 2px 0 -8px;
+    font-size: 14px;
+    font-weight: 550;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
   .auth-recovery { margin-bottom: 18px; }
   .auth-recovery p { font-size: 13px; }
   .auth-card .auth-actions { margin-block: -4px; }

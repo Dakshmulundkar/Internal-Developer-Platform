@@ -8,7 +8,7 @@ class EmailRequest(BaseModel):
 
 
 class EmailCode(EmailRequest):
-    code: str = Field(pattern=r"^[0-9]{6,10}$")
+    code: str = Field(pattern=r"^[0-9]{6}$")
 
 
 class PasswordReset(EmailCode):
