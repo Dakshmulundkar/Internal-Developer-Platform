@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { usePlatform } from '../context/PlatformContext';
 import { isApiAvailable, api } from '../services/api';
 import { apiUrl } from '../services/endpoints';
-import { Terminal, Lock, Mail, User, Loader2, Sun, Moon, Monitor, Eye, EyeOff } from 'lucide-react';
+import { Terminal, Lock, Mail, User, Loader2, Sun, Moon, Monitor, Eye, EyeOff, ArrowLeft, KeyRound, MailCheck, LockKeyhole } from 'lucide-react';
 import { SiGithub, SiOpenai } from 'react-icons/si';
 import './Login.css';
 
@@ -232,12 +232,17 @@ export const Login: React.FC = () => {
       </div>
       <div className="auth-body">
         <section className="portal-panel auth-card" aria-label="Aether Developer Portal">
-          {!account && <>
+          {!account && <header className="auth-recovery">
+            <span aria-hidden="true">
+              {step === 'forgot' ? <KeyRound /> : step === 'confirm' ? <MailCheck /> : <LockKeyhole />}
+            </span>
             <h1>{step === 'confirm' ? 'Verify your email' : step === 'forgot' ? 'Forgot password?' : 'Reset your password'}</h1>
-            <p className="auth-instructions">{step === 'forgot' ? 'Enter your email to request a reset code.'
-              : step === 'confirm' ? `Enter the verification code sent to ${email}.`
-              : `If an account exists for ${email}, check your inbox for a reset code.`}</p>
-          </>}
+            <p>{step === 'forgot' ? 'Enter your account email to get a reset code.'
+              : step === 'confirm' ? 'Enter the latest code sent to'
+              : 'If you have an account, we sent a reset code to'}
+              {verifying && <strong>{email}</strong>}
+            </p>
+          </header>}
           {account && <>
           <h1>{signingUp ? 'Create your account' : 'Welcome back'}</h1>
           <p>{signingUp ? 'Get started with Aether Developer Portal.' : 'Sign in to Aether Developer Portal.'}</p>
@@ -259,13 +264,13 @@ export const Login: React.FC = () => {
             <SiOpenai aria-hidden="true" size={20} /> Continue with ChatGPT
           </button>
           {!chatgptAvailable && (
-            <p id="chatgpt-info">ChatGPT sign-in is unavailable on this site. Use GitHub or email.</p>
+            <p id="chatgpt-info">ChatGPT sign-in is unavailable on this site.</p>
           )}
 
           <div className="auth-divider">or continue with email</div>
           </>}
           {error && <p className="auth-error" role="alert">{error}</p>}
-          {notice && <p role="status">{notice}</p>}
+          {notice && <p className="auth-notice" role="status">{notice}</p>}
           <form onSubmit={handleEmail}>
             {account && signingUp && (
               <label>Full Name
@@ -276,11 +281,10 @@ export const Login: React.FC = () => {
                 </span>
               </label>
             )}
-            {verifying ? <label>Email code
-              <span className="auth-input">
-                <Mail size={16} />
+            {verifying ? <label>{step === 'reset' ? 'Reset code' : 'Verification code'}
+              <span className="auth-input auth-code">
                 <input autoFocus inputMode="numeric" autoComplete="one-time-code" required maxLength={10}
-                  value={code} placeholder="Enter code" onChange={e => setCode(e.target.value.replace(/\D/g, ''))} />
+                  value={code} placeholder="00000000" onChange={e => setCode(e.target.value.replace(/\D/g, ''))} />
               </span>
             </label> : <label>Email
               <span className="auth-input">
@@ -290,27 +294,29 @@ export const Login: React.FC = () => {
               </span>
             </label>}
             {(account || step === 'reset') && <div>
-              <label htmlFor="auth-password">{step === 'reset' ? 'New password' : 'Password'}</label>
+              <div className="auth-password-label">
+                <label htmlFor="auth-password">{step === 'reset' ? 'New password' : 'Password'}</label>
+                {account && !signingUp && <button className="auth-link" type="button" disabled={loading}
+                  onClick={() => { resetForm(); setStep('forgot'); }}>Forgot password?</button>}
+              </div>
               <div className="auth-input">
                 <Lock size={16} />
                 <input id="auth-password" type={showPassword ? 'text' : 'password'} required value={password}
                   onChange={e => setPassword(e.target.value)} autoComplete={signingUp || step === 'reset' ? 'new-password' : 'current-password'}
-                  placeholder={signingUp ? 'Min 6 characters' : '••••••••'} />
+                  placeholder={signingUp || step === 'reset' ? 'At least 6 characters' : '••••••••'} />
                 <button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowPassword(!showPassword)}>
                   {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
               </div>
             </div>}
-            {account && !signingUp && <button className="auth-link" type="button" disabled={loading}
-              onClick={() => { resetForm(); setStep('forgot'); }}>Forgot password?</button>}
             <button className="portal-primary" type="submit" disabled={loading}>
               {loading && <Loader2 size={15} className="animate-spin" />}
               {step === 'confirm' ? 'Verify email' : step === 'forgot' ? 'Send reset code' : step === 'reset'
                 ? 'Update password' : signingUp ? (loading ? 'Creating account…' : 'Create Account') : (loading ? 'Signing in…' : 'Sign In')}
             </button>
             {!account && <div className="auth-actions">
-              <button className="auth-link" type="button" disabled={loading} onClick={() => { resetForm(); setMode('signin'); }}>Back to sign in</button>
+              <button className="auth-link" type="button" disabled={loading} onClick={() => { resetForm(); setMode('signin'); }}><ArrowLeft size={15} aria-hidden="true" />Back to sign in</button>
               {verifying && <button className="auth-link" type="button" disabled={loading || cooldown > 0}
                 onClick={resend}>{cooldown ? `Resend in ${cooldown}s` : 'Resend code'}</button>}
             </div>}
