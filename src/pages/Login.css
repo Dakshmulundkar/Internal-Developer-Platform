@@ -173,8 +173,9 @@
   .auth-card .auth-link { min-height: 44px; }
   .auth-password-field .auth-link {
     grid-area: auto / 1 / auto / -1;
-    justify-content: center;
-    margin: 2px 0 -8px;
+    justify-self: end;
+    padding-inline-start: 12px;
+    margin: 0 0 -6px;
     font-size: 14px;
     font-weight: 550;
     text-decoration: underline;
