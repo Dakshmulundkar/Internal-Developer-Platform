@@ -540,13 +540,15 @@ const team = {
 
   /** Accept a pending invite using its token. */
   acceptInvite: (memberId: string, token: string) =>
-    apiFetch<Record<string, unknown>>(`/team/${memberId}/accept?token=${encodeURIComponent(token)}`, {
+    apiFetch<Record<string, unknown>>(`/team/${memberId}/accept`, {
+      headers: { 'X-Invite-Token': token },
       method: 'POST',
     }),
 
   /** Decline a pending invite using its token. */
   declineInvite: (memberId: string, token: string) =>
-    apiFetch<{ declined: boolean; id: string }>(`/team/${memberId}/decline?token=${encodeURIComponent(token)}`, {
+    apiFetch<{ declined: boolean; id: string }>(`/team/${memberId}/decline`, {
+      headers: { 'X-Invite-Token': token },
       method: 'POST',
     }),
 };
@@ -691,7 +693,9 @@ const sharing = {
     }),
 
   public: async (entityType: string, entityId: string, token: string, password?: string) =>
-    apiFetch<{ entity_type: string; entity: Record<string, unknown> }>(`/share/${entityType}/${entityId}?token=${encodeURIComponent(token)}${password ? `&password=${encodeURIComponent(password)}` : ''}`),
+    send<{ entity_type: string; entity: Record<string, unknown> }>(`/share/${entityType}/${entityId}`, {
+      method: 'POST', cache: 'no-store', body: JSON.stringify({ token, password }),
+    }, true),
 
   mine: () =>
     apiFetch<unknown[]>('/share/mine'),

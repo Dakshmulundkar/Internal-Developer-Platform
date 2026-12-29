@@ -101,7 +101,9 @@ async def security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if request.url.path.startswith(("/auth/", "/share/", "/team/", "/plugins/")):
+        response.headers["Cache-Control"] = "private, no-store"
     response.headers.setdefault(
         "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
     )
@@ -214,9 +216,19 @@ async def _resolve_ws_user(token: str | None) -> str | None:
 @app.websocket("/ws/{user_id}")
 async def websocket_endpoint(websocket: WebSocket, user_id: str, token: str = "") -> None:
     """Per-user WebSocket for real-time push events. Requires valid JWT."""
-    # Authenticate: token comes from the query param (frontend sends ?token=JWT).
-    # A valid token is mandatory — without it the user_id path segment is
-    # client-controlled, which would let anyone subscribe to any user's pushes.
+    # No subscriptions or events until identity is verified. Older tabs may
+    # still supply a query token during the rollout.
+    await websocket.accept()
+    if not token:
+        try:
+            token = await asyncio.wait_for(websocket.receive_text(), timeout=8)
+        except (asyncio.TimeoutError, WebSocketDisconnect, KeyError):
+            if websocket.client_state.name != "DISCONNECTED":
+                await websocket.close(code=4401)
+            return
+    if len(token) > 16384:
+        await websocket.close(code=4401)
+        return
     resolved = await _resolve_ws_user(token)
     if resolved is None:
         await websocket.close(code=4401)
@@ -225,7 +237,6 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str, token: str = ""
     # broadcast_to_user(uuid) finds the right socket.
     user_id = resolved
 
-    await websocket.accept()
     active_connections[user_id] = websocket
     logger.info("WebSocket connected (authenticated): user_id=%s", user_id)
     try:
@@ -233,7 +244,8 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str, token: str = ""
             # Keep the connection alive; events are pushed from server-side helpers
             await websocket.receive_text()
     except WebSocketDisconnect:
-        active_connections.pop(user_id, None)
+        if active_connections.get(user_id) is websocket:
+            active_connections.pop(user_id, None)
         logger.info("WebSocket disconnected: user_id=%s", user_id)
 
 

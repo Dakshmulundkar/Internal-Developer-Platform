@@ -46,8 +46,7 @@ export const Login: React.FC = () => {
 
   // ── Handle OAuth callbacks (GitHub + ChatGPT) ──────────────────────────────
   useEffect(() => {
-    // Hash-based callback: http://localhost:5173/#/auth/github/success?token=...
-    const hash = window.location.hash; // e.g. "#/auth/github/success?token=..."
+    const hash = window.location.hash;
     if (hash.startsWith('#/auth/chatgpt/success')) {
       const queryStr = hash.includes('?') ? hash.split('?')[1] : '';
       const params = new URLSearchParams(queryStr);
@@ -69,26 +68,29 @@ export const Login: React.FC = () => {
       return;
     }
 
-    if (hash.startsWith('#/auth/github/success')) {
-      const queryStr = hash.includes('?') ? hash.split('?')[1] : '';
-      const params = new URLSearchParams(queryStr);
-
-      const token = params.get('token');
-      const ghName = params.get('name') || 'Developer';
-      const ghEmail = params.get('email') || '';
-      const ghAvatar = params.get('avatar') || '';
-      const ghUsername = params.get('github') || '';
-      // gh_token is intentionally NOT passed through the redirect URL anymore
-      // (security fix: GitHub access token is stored server-side during OAuth callback)
-
-      if (token) {
-        setGithubLoading(true);
-        window.history.replaceState({}, '', '/');
-        localStorage.setItem('idp_jwt', token);
-        loginUser(`__oauth__${token}__${ghEmail}__${ghName}__${ghAvatar}__${ghUsername}__`, 'GitHubOAuth')
-          .catch(() => setError('GitHub login failed after redirect. Please try again.'))
-          .finally(() => setGithubLoading(false));
+    if (hash.startsWith('#/auth/github/')) {
+      const params = new URLSearchParams(hash.split('?')[1]);
+      window.history.replaceState({}, '', '/');
+      const state = sessionStorage.getItem('gh_state');
+      const verifier = sessionStorage.getItem('gh_verifier');
+      sessionStorage.removeItem('gh_state');
+      sessionStorage.removeItem('gh_verifier');
+      const code = params.get('code');
+      if (!code || !state || params.get('state') !== state || !verifier) {
+        setError('GitHub sign-in expired. Please start again in this tab.');
+        return;
       }
+      setGithubLoading(true);
+      fetch(apiUrl('/auth/github/exchange'), {
+        method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, verifier }),
+      }).then(async response => {
+        if (!response.ok) throw Error('Exchange failed');
+        const { token, email, name, avatar, github } = await response.json();
+        if (!token) throw Error('Missing session');
+        await loginUser(`__oauth__${token}__${email}__${name}__${avatar}__${github}__`, 'GitHubOAuth');
+      }).catch(() => setError('GitHub login failed. Please try again.'))
+        .finally(() => setGithubLoading(false));
       return;
     }
 
@@ -96,7 +98,7 @@ export const Login: React.FC = () => {
     const urlParams = new URLSearchParams(window.location.search);
     const githubError = urlParams.get('github_error');
     if (githubError) {
-      setError(`GitHub login failed: ${decodeURIComponent(githubError)}`);
+      setError(`GitHub login failed: ${githubError}`);
       window.history.replaceState({}, '', '/');
     }
     const chatgptError = urlParams.get('chatgpt_error');
@@ -107,12 +109,25 @@ export const Login: React.FC = () => {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── GitHub OAuth ──────────────────────────────────────────────────────────
-  const handleGithubLogin = () => {
+  const handleGithubLogin = async () => {
     if (!isApiAvailable()) {
       setError('Backend unreachable. Start the API server and try again.');
       return;
     }
-    window.location.href = apiUrl('/auth/github/oauth');
+    try {
+      const random = () => Array.from(crypto.getRandomValues(new Uint8Array(32)),
+        byte => byte.toString(16).padStart(2, '0')).join('');
+      const state = random();
+      const verifier = random();
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+      const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+        .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+      sessionStorage.setItem('gh_state', state);
+      sessionStorage.setItem('gh_verifier', verifier);
+      window.location.href = apiUrl('/auth/github/oauth') + '?' + new URLSearchParams({ state, challenge });
+    } catch {
+      setError('GitHub sign-in needs a secure browser tab with session storage enabled.');
+    }
   };
 
   // ── ChatGPT OAuth — local-only, redirects through the backend ─────────────

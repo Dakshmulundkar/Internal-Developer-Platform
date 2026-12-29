@@ -128,16 +128,25 @@ def create_share_link(body: ShareLinkCreate, current_user=Depends(get_current_us
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Failed to create share link")
 
     row = res.data[0]
-    url = f"/share/{body.entity_type}/{body.entity_id}?token={token}"
+    url = f"/#/share/{body.entity_type}/{body.entity_id}?token={token}"
     return {**row, "url": url}
+
+
+class ShareAccess(BaseModel):
+    token: str
+    password: str = ""
+
+
+@router.post("/{entity_type}/{entity_id}")
+def open_shared_entity(entity_type: str, entity_id: str, body: ShareAccess):
+    return public_view(entity_type, entity_id, body.token, body.password)
 
 
 @router.get("/{entity_type}/{entity_id}")
 def public_view(entity_type: str, entity_id: str, token: str = "", password: str = ""):
     """Public (token-based) read-only view of an entity. No auth required.
 
-    If the share link was created with a password, the caller must provide
-    the matching password (cleartext in the query string) to view the entity.
+    Legacy GET links remain supported. New clients use the POST body.
     """
     link_res = (
         supabase.table("share_links")

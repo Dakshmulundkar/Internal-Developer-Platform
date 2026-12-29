@@ -10,7 +10,7 @@ const localCompanion = import.meta.env.DEV
 
 export function apiUrl(path: string): string {
   if (localCompanion && (
-    path === '/auth/github/oauth'
+    path === '/auth/github/oauth' || path === '/auth/github/exchange'
     || path === '/auth/chatgpt' || path.startsWith('/auth/chatgpt/')
     || path.startsWith('/ai/') || path.startsWith('/repo/autofix/')
     || /^\/incidents\/[^/]+\/remediation$/.test(path)

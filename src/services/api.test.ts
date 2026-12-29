@@ -25,6 +25,22 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('keeps share passwords and team tokens out of request URLs', async () => {
+  await api.sharing.public('project', 'p', 'share-secret', 'private-password');
+  await api.team.acceptInvite('m', 'invite-secret');
+  await api.team.declineInvite('m', 'invite-secret');
+  for (const [url, options] of fetchMock.mock.calls) {
+    expect(String(url)).not.toMatch(/secret|password|\?/);
+    expect(options?.method).toBe('POST');
+  }
+  expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+    token: 'share-secret', password: 'private-password',
+  });
+  for (const [, options] of fetchMock.mock.calls.slice(1)) {
+    expect(options?.headers).toMatchObject({ 'X-Invite-Token': 'invite-secret' });
+  }
+});
+
 describe('email sessions', () => {
   it('sends the current bearer immediately and never retries logout under another session', async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ detail: 'Expired' }, { status: 401 }));

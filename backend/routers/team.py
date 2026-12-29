@@ -4,7 +4,7 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from routers import invite_links
 from dependencies import invalidate_membership
@@ -77,7 +77,8 @@ def list_team_members(project_id: str = None, current_user=Depends(get_current_u
 
 
 @router.post("/{member_id}/accept")
-async def accept_team_invite(member_id: str, token: str = Query(...), current_user=Depends(get_current_user)):
+async def accept_team_invite(member_id: str, token: str = "", current_user=Depends(get_current_user),
+                             x_invite_token: str = Header("")):
     """Accept a pending team invite.
 
     The invite token is validated against the stored token + expiry.
@@ -92,6 +93,7 @@ async def accept_team_invite(member_id: str, token: str = Query(...), current_us
 
     row = member.data[0]
 
+    token = token or x_invite_token
     # Validate token
     stored_token = row.get("invite_token")
     if not stored_token or stored_token != token:
@@ -149,8 +151,10 @@ async def accept_team_invite(member_id: str, token: str = Query(...), current_us
 
 
 @router.post("/{member_id}/decline")
-async def decline_team_invite(member_id: str, token: str = Query(...), current_user=Depends(get_current_user)):
+async def decline_team_invite(member_id: str, token: str = "", current_user=Depends(get_current_user),
+                              x_invite_token: str = Header("")):
     """Decline a pending team invite."""
+    token = token or x_invite_token
     user_id = str(current_user.id)
     user_email = getattr(current_user, "email", "")
 

@@ -821,7 +821,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const token = storageGet('idp_jwt');
     if (!WS_BASE || !token) return;
     disconnectWebSocket();
-    const ws = new WebSocket(`${WS_BASE}/ws/${encodeURIComponent(userId)}?token=${encodeURIComponent(token)}`);
+    const ws = new WebSocket(`${WS_BASE}/ws/${encodeURIComponent(userId)}`);
     wsRef.current = ws;
 
     ws.onmessage = (event) => {
@@ -926,6 +926,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     ws.onopen = () => {
+      ws.send(token);
       // Reset backoff on successful connection
       wsReconnectDelayRef.current = 1000;
     };

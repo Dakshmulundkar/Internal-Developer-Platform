@@ -16,6 +16,7 @@ import logging
 import urllib.parse
 
 import httpx
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -45,12 +46,8 @@ _GITHUB_OAUTH_LIMIT = rate_limit(max_requests=30, window_seconds=60)
 
 
 def _no_cache_redirect(url: str) -> RedirectResponse:
-    """Redirect that instructs browsers/proxies not to cache the response.
-
-    Auth callbacks carry a JWT in the URL fragment — no-store keeps it out of
-    browser/proxy disk and history caches.
-    """
-    return RedirectResponse(url=url, headers={"Cache-Control": "no-store"})
+    """Keep transient OAuth redirects out of browser and proxy caches."""
+    return RedirectResponse(url=url, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
 def _find_or_create_supabase_user(
@@ -86,7 +83,7 @@ def _find_or_create_supabase_user(
             })
             return str(session.user.id)
     except Exception as exc:
-        logger.debug("Sign-in fast path missed for %s: %s", email, exc)
+        logger.debug("Sign-in fast path missed (%s)", type(exc).__name__)
 
     try:
         created = admin_client.auth.admin.create_user({
@@ -273,12 +270,21 @@ def login(body: LoginRequest, _: None = Depends(_LOGIN_LIMIT)) -> dict:
 
 
 @router.get("/github/oauth")
-async def github_oauth_redirect(_: None = Depends(_GITHUB_OAUTH_LIMIT)) -> RedirectResponse:
+async def github_oauth_redirect(
+    state: str | None = Query(None, pattern=r"^[a-f0-9]{64}$"),
+    challenge: str | None = Query(None, pattern=r"^[A-Za-z0-9_-]{43}$"),
+    _: None = Depends(_GITHUB_OAUTH_LIMIT),
+) -> RedirectResponse:
     """Redirect the user to GitHub's OAuth authorization page.
 
     The frontend opens this URL (or redirects to it).
     GitHub will redirect back to /auth/github/callback with a code.
     """
+    if not state or not challenge:
+        # Tabs opened before the PKCE rollout need the current sign-in page.
+        return _no_cache_redirect(
+            f"{settings.APP_FRONTEND_URL}/?github_error=Please+select+GitHub+again+to+continue"
+        )
     if not settings.GITHUB_CLIENT_ID:
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
@@ -287,26 +293,35 @@ async def github_oauth_redirect(_: None = Depends(_GITHUB_OAUTH_LIMIT)) -> Redir
 
     params = urllib.parse.urlencode({
         "client_id": settings.GITHUB_CLIENT_ID,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
         "scope": "read:user user:email repo write:repo_hook",
         "redirect_uri": f"{settings.APP_BACKEND_URL}/auth/github/callback",
     })
-    return RedirectResponse(url=f"https://github.com/login/oauth/authorize?{params}")
+    return _no_cache_redirect(url=f"https://github.com/login/oauth/authorize?{params}")
 
 
 @router.get("/github/callback")
-async def github_oauth_callback(
-    background_tasks: BackgroundTasks,
-    code: str = Query(...),
-    _: None = Depends(_GITHUB_OAUTH_LIMIT),
-) -> RedirectResponse:
-    """Handle the OAuth callback from GitHub.
+async def github_oauth_callback(code: str = "", state: str = "") -> RedirectResponse:
+    """Forward only the short-lived GitHub code. The tab holds the PKCE verifier."""
+    if not code or not state or len(code) > 256 or len(state) != 64:
+        return _no_cache_redirect(f"{settings.APP_FRONTEND_URL}/?github_error=Authorization+cancelled")
+    params = urllib.parse.urlencode({"code": code, "state": state})
+    return _no_cache_redirect(f"{settings.APP_FRONTEND_URL}/#/auth/github/exchange?{params}")
 
-    Flow:
-    1. Exchange the code for a GitHub access token
-    2. Fetch the user's profile and email from GitHub
-    3. Create or update the user in Supabase Auth
-    4. Redirect the frontend to /#/auth/github?token=<jwt>
-    """
+
+class GithubExchange(BaseModel):
+    code: str = Field(min_length=1, max_length=256)
+    verifier: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+@router.post("/github/exchange")
+async def github_exchange(
+    body: GithubExchange,
+    background_tasks: BackgroundTasks,
+    _: None = Depends(_GITHUB_OAUTH_LIMIT),
+) -> dict:
     if not settings.GITHUB_CLIENT_ID or not settings.GITHUB_CLIENT_SECRET:
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
@@ -321,17 +336,15 @@ async def github_oauth_callback(
             data={
                 "client_id": settings.GITHUB_CLIENT_ID,
                 "client_secret": settings.GITHUB_CLIENT_SECRET,
-                "code": code,
+                "code": body.code,
+                "code_verifier": body.verifier,
                 "redirect_uri": f"{settings.APP_BACKEND_URL}/auth/github/callback",
             },
         )
         token_data = token_resp.json()
         gh_access_token: str = token_data.get("access_token", "")
         if not gh_access_token:
-            error = token_data.get("error_description", "GitHub token exchange failed")[:120]
-            return _no_cache_redirect(
-                url=f"{settings.APP_FRONTEND_URL}/?github_error={urllib.parse.quote(error)}"
-            )
+            raise HTTPException(400, "GitHub authorization expired. Try again.")
 
         # Steps 2+3: Fetch profile AND emails in parallel (saves ~300ms)
         gh_headers = {
@@ -349,12 +362,15 @@ async def github_oauth_callback(
             if not isinstance(user_resp, Exception) and user_resp.status_code == 200
             else {}
         )
-        email: str = gh_user.get("email") or ""
-        if not email and not isinstance(emails_resp, Exception) and emails_resp.status_code == 200:
-            for e in emails_resp.json():
-                if e.get("primary") and e.get("verified"):
-                    email = e["email"]
-                    break
+        if not gh_user.get("login"):
+            raise HTTPException(502, "Could not read the GitHub profile.")
+        email = ""
+        if isinstance(emails_resp, Exception) or emails_resp.status_code != 200:
+            raise HTTPException(502, "Could not verify the GitHub email. Please retry.")
+        for e in emails_resp.json():
+            if e.get("primary") and e.get("verified"):
+                email = e["email"]
+                break
 
     github_username: str = gh_user.get("login", "")
     display_name: str = gh_user.get("name") or github_username or (email.split("@")[0] if email else "Developer")
@@ -365,9 +381,7 @@ async def github_oauth_callback(
 
     # Step 4: Create or update Supabase user
     if not settings.SUPABASE_SERVICE_KEY:
-        return _no_cache_redirect(
-            url=f"{settings.APP_FRONTEND_URL}/?github_error=SUPABASE_SERVICE_KEY+not+configured"
-        )
+        raise HTTPException(503, "GitHub sign-in is unavailable.")
 
     from supabase import create_client
     admin_client = create_client(settings.SUPABASE_URL, settings.SUPABASE_SERVICE_KEY)
@@ -382,7 +396,6 @@ async def github_oauth_callback(
         "avatar_url": avatar_url,
         "provider": "github",
         "role": "admin",
-        "github_access_token": gh_access_token,  # stored server-side for repo access
     }
 
     try:
@@ -390,10 +403,8 @@ async def github_oauth_callback(
             admin_client, email, derived_password, user_metadata
         )
     except Exception as exc:
-        logger.error("Failed to create/resolve Supabase user: %s", exc)
-        return _no_cache_redirect(
-            url=f"{settings.APP_FRONTEND_URL}/?github_error=GitHub+sign-in+failed"
-        )
+        logger.error("Failed to create/resolve Supabase user: %s", type(exc).__name__)
+        raise HTTPException(502, "GitHub sign-in failed.") from exc
 
     # Sign in to get a Supabase JWT
     try:
@@ -403,12 +414,12 @@ async def github_oauth_callback(
         })
         jwt = session_resp.session.access_token if session_resp.session else ""
     except Exception as exc:
-        logger.error("Supabase sign-in failed after GitHub OAuth: %s", exc)
-        return _no_cache_redirect(
-            url=f"{settings.APP_FRONTEND_URL}/?github_error=GitHub+sign-in+failed"
-        )
+        logger.error("Supabase sign-in failed after GitHub OAuth: %s", type(exc).__name__)
+        raise HTTPException(502, "GitHub sign-in failed.") from exc
 
-    # Auto-install GitHub plugin — backgrounded so it never blocks the redirect
+    if not jwt:
+        raise HTTPException(502, "GitHub sign-in failed.")
+    # Auto-install GitHub plugin without blocking the login response.
     def _upsert_github_plugin(uid, token, username, av_url):
         try:
             existing_plugin = (
@@ -435,24 +446,13 @@ async def github_oauth_callback(
             else:
                 supabase.table("plugin_installations").insert(plugin_data).execute()
         except Exception as exc:
-            logger.warning("GitHub plugin install failed (non-fatal): %s", exc)
+            logger.warning("GitHub plugin install failed (non-fatal): %s", type(exc).__name__)
 
     if user_id:
         background_tasks.add_task(_upsert_github_plugin, user_id, gh_access_token, github_username, avatar_url)
 
-    # Redirect frontend with JWT + user info in query params
-    params = urllib.parse.urlencode({
-        "token": jwt,
-        "name": display_name,
-        "email": email,
-        "avatar": avatar_url,
-        "github": github_username,
-        # gh_token intentionally omitted: the GitHub access token is stored
-        # server-side in plugin_installations.api_key_encrypted during this
-        # callback. Passing it through the redirect URL would expose it to
-        # browser history, Referer headers, and server access logs.
-    })
-    return _no_cache_redirect(url=f"{settings.APP_FRONTEND_URL}/#/auth/github/success?{params}")
+    return {"token": jwt, "name": display_name, "email": email,
+            "avatar": avatar_url, "github": github_username}
 
 
 @router.post("/github")

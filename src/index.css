@@ -867,6 +867,23 @@ select option:disabled { color: var(--dim, GrayText); }
 .light span.bg-dark-950 {
   background: #FFFFFF !important;
 }
+.deployment-update {
+  position: fixed;
+  inset: auto auto max(16px, env(safe-area-inset-bottom)) 50%;
+  transform: translateX(-50%);
+  z-index: 10000;
+  max-width: calc(100vw - 24px);
+  width: max-content;
+  padding: 12px 18px;
+  border-radius: 24px;
+  background: #fafafc;
+  color: #17171a;
+  border: 1px solid #8885;
+  box-shadow: 0 4px 24px #0003;
+  font: 600 14px/1.4 system-ui, sans-serif;
+  cursor: pointer;
+}
+.light .deployment-update { background: #262629; color: white; }
 .light .border-white\/\[0\.06\].rounded-lg hr {
   border-color: rgba(0, 0, 0, 0.08) !important;
 }
