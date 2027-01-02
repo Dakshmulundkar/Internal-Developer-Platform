@@ -1,3 +1,4 @@
+import { sessionId } from './session';
 // Only these exact, unfiltered reads survive completion. Everything stays in
 // this tab and a dashboard response fills the same entries as individual GETs.
 export const panelPaths = {
@@ -35,14 +36,14 @@ export function beginDashboardDetails() {
   const until = performance.now() + lifetime;
   details.clear();
   return (next: Map<string, unknown>) => {
-    if (current !== revision || !session || session !== localStorage.getItem('idp_jwt')) return;
+    if (current !== revision || !session || session !== sessionId()) return;
     details = next;
     detailsUntil = until;
   };
 }
 
 export async function sharedRead<T>(path: string, load: () => Promise<T>, fresh = false): Promise<T> {
-  const token = localStorage.getItem('idp_jwt');
+  const token = sessionId();
   if (token !== session) {
     invalidateReads();
     session = token;
@@ -62,7 +63,7 @@ export async function sharedRead<T>(path: string, load: () => Promise<T>, fresh 
   try {
     const value = await request;
     // A logout, mutation or live event can detach an older request while it runs.
-    if (pending.get(path) === request && token && token === localStorage.getItem('idp_jwt')
+    if (pending.get(path) === request && token && token === sessionId()
       && retained.has(path) && value != null) {
       completed.set(path, { value: structuredClone(value), until: performance.now() + lifetime });
     }

@@ -21,6 +21,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 
 from config import collect_config_warnings, settings
+import browser_session
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 logging.basicConfig(level=settings.LOG_LEVEL.upper())
@@ -83,6 +84,8 @@ app = FastAPI(
 _extra_origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
 _all_origins = list({"http://localhost:5173", settings.APP_FRONTEND_URL.rstrip("/")} | set(_extra_origins))
 
+app.add_middleware(browser_session.BrowserSessionMiddleware)
+app.include_router(browser_session.router, prefix="/auth")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_all_origins,
@@ -226,6 +229,8 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str, token: str = ""
             if websocket.client_state.name != "DISCONNECTED":
                 await websocket.close(code=4401)
             return
+    if token.startswith("cookie:"):
+        token = browser_session.credential(websocket, browser_session.ACCESS, token[7:])
     if len(token) > 16384:
         await websocket.close(code=4401)
         return

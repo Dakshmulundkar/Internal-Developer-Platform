@@ -1,3 +1,4 @@
+import { sessionId, sessionHeaders, isCookie } from './session';
 import { ensureValidSession } from './api';
 import { apiUrl } from './endpoints';
 import { invalidateReads } from './readCache';
@@ -9,11 +10,12 @@ type Invitation = { project_id: string; name: string; role: string; member?: boo
 
 async function request<T>(path: string, method: string, data?: object): Promise<T> {
   await ensureValidSession();
-  const token = localStorage.getItem('idp_jwt');
+  const token = sessionId();
   if (!token) throw new Error('Sign in to use project invitations.');
   const response = await fetch(apiUrl('/team/links' + path), {
     method, cache: 'no-store',
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    credentials: isCookie(token) ? 'include' : 'omit',
+    headers: { ...sessionHeaders(token), 'Content-Type': 'application/json' },
     body: data && JSON.stringify(data),
   });
   const result = await response.json().catch(() => null);

@@ -1,3 +1,4 @@
+import { sessionId, isCookie, refreshId, sessionNonce, sessionProfile, saveSession, clearSession } from '../services/session';
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { api, isApiAvailable, ensureValidSession, type ServiceDraft } from '../services/api';
 import { invalidateReads } from '../services/readCache';
@@ -57,7 +58,7 @@ function storageRemove(key: string): void {
 /** Best-effort decode of the JWT subject (Supabase user id). */
 function jwtSubject(token: string): string {
   try {
-    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    const payload = sessionProfile(token);
     return String(payload.sub || payload.user_id || '');
   } catch {
     return '';
@@ -166,7 +167,7 @@ const PlatformContext = createContext<PlatformContextProps | undefined>(undefine
 export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // In API mode, wipe stale seed data from localStorage on startup so it never shows.
   // This runs once synchronously before any state is initialized.
-  if (import.meta.env.VITE_API_URL && !storageGet('idp_jwt')) {
+  if (import.meta.env.VITE_API_URL && !sessionId()) {
     const seedKeys = [
       'idp_projects', 'idp_deployments', 'idp_incidents', 'idp_rollbacks',
       'idp_notifications', 'idp_audit', 'idp_plugins', 'idp_alerts',
@@ -181,14 +182,14 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Load initial states from localStorage (backend is the source of truth).
   const [user, setUser] = useState<User | null>(() => {
     // Only restore user if we have a valid JWT token.
-    const jwt = storageGet('idp_jwt');
+    const jwt = sessionId();
     if (!jwt) return null; // No token → go to login
     // Basic JWT expiry check (decode payload, check exp)
     try {
-      const payload = JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-      if (payload.exp && payload.exp * 1000 < Date.now()) {
+      const payload = sessionProfile(jwt);
+      if (!refreshId() && payload.exp && payload.exp * 1000 < Date.now()) {
         // Token expired — clear and go to login
-        storageRemove('idp_jwt');
+        clearSession();
         storageRemove('idp_user');
         return null;
       }
@@ -199,7 +200,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       return null;
     } catch {
-      storageRemove('idp_jwt');
+      clearSession();
       storageRemove('idp_user');
       return null;
     }
@@ -273,7 +274,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Navigation Context
   const [currentPage, setCurrentPage] = useState<PageType>(() => {
     // Determine if we have a valid session synchronously, without async work
-    const jwt = storageGet('idp_jwt');
+    const jwt = sessionId();
     const savedPage = storageGet('idp_page') as PageType;
 
     // Validate the saved page is a real page, not 'login'
@@ -283,8 +284,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // Only restore page if JWT exists AND is not expired
     if (jwt) {
       try {
-        const payload = JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-        if (!payload.exp || payload.exp * 1000 > Date.now()) {
+        const payload = sessionProfile(jwt);
+        if (refreshId() || !payload.exp || payload.exp * 1000 > Date.now()) {
           return isValidPage(savedPage) ? savedPage : 'dashboard';
         }
       } catch { /* invalid jwt */ }
@@ -314,7 +315,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // renders immediately (no spinner), server validation runs in background.
   const [authReady, setAuthReady] = useState(() => {
     const apiUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_USE_API;
-    if (apiUrl) return Boolean(storageGet('idp_jwt'));
+    if (apiUrl) return Boolean(sessionId());
     return Boolean(storageGet('idp_user'));
   });
 
@@ -360,27 +361,26 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     let cancelled = false;
     (async () => {
       try {
-        if (isApiMode && storageGet('idp_jwt')) {
+        if (isApiMode && sessionId()) {
           await ensureValidSession().catch(() => undefined);
           // Start the authenticated panel request alongside the profile lookup.
           // refreshData joins it through sharedRead, including on a hard reload.
-          if (!cancelled && storageGet('idp_jwt') && !location.pathname.startsWith('/share/')
+          if (!cancelled && sessionId() && !location.pathname.startsWith('/share/')
             && !location.hash.startsWith('#/share/')) void api.dashboard.load().catch(() => undefined);
-          const bootToken = storageGet('idp_jwt');
+          const bootToken = sessionId();
           if (!bootToken || cancelled) return;
           const me = await api.auth.me().catch((err: unknown) => {
             const status = (err as Error & { status?: number })?.status;
-            if (status === 401 && !cancelled && storageGet('idp_jwt') === bootToken) {
+            if (status === 401 && !cancelled && sessionId() === bootToken) {
               invalidateReads();
-              storageRemove('idp_jwt');
-              storageRemove('idp_refresh_token');
+              clearSession();
               storageRemove('idp_user');
               setUser(null);
               setCurrentPage('login');
             }
             return null;
           }) as Record<string, unknown> | null;
-          if (me && !cancelled && storageGet('idp_jwt') === bootToken && (me.id || me.email)) {
+          if (me && !cancelled && sessionId() === bootToken && (me.id || me.email)) {
             setUser(prev => {
               const base = prev ?? {
                 id: 'u_api',
@@ -450,7 +450,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!user && currentPage !== 'login' && isApiMode) {
       // Small delay to allow async JWT check to complete before redirecting
       const t = setTimeout(() => {
-        if (!storageGet('idp_jwt')) {
+        if (!sessionId()) {
           setCurrentPage('login');
         }
       }, 100);
@@ -818,7 +818,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const connectWebSocket = (userId: string) => {
-    const token = storageGet('idp_jwt');
+    const token = sessionId();
     if (!WS_BASE || !token) return;
     disconnectWebSocket();
     const ws = new WebSocket(`${WS_BASE}/ws/${encodeURIComponent(userId)}`);
@@ -926,7 +926,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     ws.onopen = () => {
-      ws.send(token);
+      ws.send(isCookie(token) ? 'cookie:' + sessionNonce(token) : token);
       // Reset backoff on successful connection
       wsReconnectDelayRef.current = 1000;
     };
@@ -949,9 +949,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     if (!isApiAvailable()) {
       throw new Error('Backend unreachable. Start the API server and try again.');
-    }
-    if (isGitHubOAuth || isChatGPTOAuth || isGitHub) {
-      storageRemove('idp_refresh_token');
     }
     if (isGoogle) {
       alert('Google login is not configured yet. Please use email/password or GitHub.');
@@ -984,7 +981,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         connectedNetlify: false,
       };
 
-      storageSet('idp_jwt', jwt);
+      saveSession(jwt);
       setUser(oauthUser);
 
       setAuditLogs(prev => [{
@@ -1025,7 +1022,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         connectedNetlify: false,
       };
 
-      storageSet('idp_jwt', jwt);
+      saveSession(jwt);
       setUser(oauthUser);
 
       setAuditLogs(prev => [{
@@ -1056,7 +1053,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         connectedVercel: false,
         connectedNetlify: false,
       };
-      storageSet('idp_jwt', ghResult.access_token);
+      saveSession(ghResult.access_token);
       setUser(apiUser);
 
       try {
@@ -1079,12 +1076,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // Email + password login
     const result = session ?? await api.auth.login(email, passwordOrProvider || '');
     const token = result.access_token;
-    storageSet('idp_jwt', token);
-    if (result.refresh_token) storageSet('idp_refresh_token', result.refresh_token);
-    else storageRemove('idp_refresh_token');
-
-    const payloadB64 = token.split('.')[1];
-    const payload = JSON.parse(atob(payloadB64.replace(/-/g, '+').replace(/_/g, '/')));
+    saveSession(token, result.refresh_token);
+    const payload = sessionProfile(token);
     const githubUsername = payload.user_metadata?.user_name || payload.user_metadata?.preferred_username || '';
     const displayName =
       payload.name ||
@@ -1119,9 +1112,9 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const logoutUser = () => {
     // Start the authenticated request before clearing credentials. Never retry
     // a logout against a session established later in this tab.
-    if (storageGet('idp_jwt')) {
+    if (sessionId()) {
       void api.auth.logout().catch(() => {
-        if (!storageGet('idp_jwt')) window.dispatchEvent(new Event('aether:logout-unconfirmed'));
+        if (!sessionId()) window.dispatchEvent(new Event('aether:logout-unconfirmed'));
       });
     }
     disconnectWebSocket();
@@ -1133,8 +1126,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setPluginInstallations([]); setNotifications([]); setPendingInvites([]); setAuditLogs([]);
     setActiveProjectId(null); setActiveDeploymentId(null); setActiveIncidentId(null);
     // Clear JWT
-    storageRemove('idp_jwt');
-    storageRemove('idp_refresh_token');
+    clearSession();
 
     setUser(null);
     setCurrentPage('login');

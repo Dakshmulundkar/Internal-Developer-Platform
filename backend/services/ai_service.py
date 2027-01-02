@@ -229,8 +229,11 @@ async def analyze_incident(context: dict, history: list | None = None) -> dict:
                         break
                     else:
                         logger.warning("Groq model %s returned status %s", model_name, resp.status_code)
-                        if resp.status_code in (401, 403, 429):
-                            break
+                        if resp.status_code in (401, 402, 403, 429) or (
+                            resp.status_code == 400 and "blocked_api_access" in resp.text
+                        ):
+                            # An account block must not transfer spend to another provider.
+                            return _generate_smart_analysis(context)
                 except Exception as exc:
                     logger.warning("Groq request failed for model %s: %s", model_name, type(exc).__name__)
                     break

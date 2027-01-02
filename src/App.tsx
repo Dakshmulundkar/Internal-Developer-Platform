@@ -1,3 +1,4 @@
+import { sessionId } from './services/session';
 import React, { lazy, Suspense, useRef } from 'react';
 import { PlatformProvider, usePlatform } from './context/PlatformContext';
 import { Sidebar } from './components/Sidebar';
@@ -33,7 +34,7 @@ function PageLoader() {
 const AppContent: React.FC = () => {
   const { user, currentPage, authReady } = usePlatform();
   React.useEffect(() => {
-    if (user || localStorage.getItem('idp_jwt')) warmWorkspace();
+    if (user || sessionId()) warmWorkspace();
   }, [user?.id]);
   const drawer = useRef<HTMLDialogElement>(null);
 

@@ -60,7 +60,6 @@ export const Login: React.FC = () => {
       if (token) {
         setChatgptLoading(true);
         window.history.replaceState({}, '', '/');
-        localStorage.setItem('idp_jwt', token);
         loginUser(`__oauth__${token}__${cgEmail}__${cgName}__${cgAvatar}__${cgId}__`, 'ChatGPTOAuth')
           .catch(() => setError('ChatGPT login failed after redirect. Please try again.'))
           .finally(() => setChatgptLoading(false));
@@ -81,12 +80,7 @@ export const Login: React.FC = () => {
         return;
       }
       setGithubLoading(true);
-      fetch(apiUrl('/auth/github/exchange'), {
-        method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, verifier }),
-      }).then(async response => {
-        if (!response.ok) throw Error('Exchange failed');
-        const { token, email, name, avatar, github } = await response.json();
+      api.auth.exchangeGithub(code, verifier).then(async ({ token, email, name, avatar, github }) => {
         if (!token) throw Error('Missing session');
         await loginUser(`__oauth__${token}__${email}__${name}__${avatar}__${github}__`, 'GitHubOAuth');
       }).catch(() => setError('GitHub login failed. Please try again.'))

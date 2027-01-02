@@ -15,7 +15,7 @@ export default defineConfig({
         tag: 'script',
         injectTo: 'head-prepend',
         children: `try {
-          if (localStorage.getItem('idp_jwt') && !location.pathname.startsWith('/share/') && !location.hash.startsWith('#/share/')) {
+          if (localStorage.getItem('aether.browserSession') && !location.pathname.startsWith('/share/') && !location.hash.startsWith('#/share/')) {
             for (const href of ${JSON.stringify(paths)}) {
               const link = document.createElement('link')
               link.rel = 'modulepreload'

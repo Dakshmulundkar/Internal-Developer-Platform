@@ -17,7 +17,7 @@ import urllib.parse
 
 import httpx
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from gotrue.errors import AuthApiError
@@ -667,14 +667,15 @@ async def github_setup(body: GithubLoginRequest, current_user=Depends(get_curren
 
 
 @router.post("/refresh")
-def refresh(body: RefreshRequest, _: None = Depends(_REFRESH_LIMIT)) -> dict:
+def refresh(body: RefreshRequest, _: None = Depends(_REFRESH_LIMIT), request: Request = None) -> dict:
     """Exchange a refresh token for a fresh access token.
 
     Access tokens expire (default 1 hour); the client keeps the refresh_token
     and calls this to silently rotate the session instead of forcing re-login.
     """
     try:
-        response = get_auth_client().auth.refresh_session(body.refresh_token)
+        token = getattr(request.state, "browser_refresh", body.refresh_token) if request else body.refresh_token
+        response = get_auth_client().auth.refresh_session(token)
     except Exception as exc:
         logger.warning("Refresh failed: %s", exc)
         raise HTTPException(

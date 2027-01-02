@@ -1,9 +1,10 @@
+import { isCookie, sessionId, refreshId, sessionHeaders, saveSession, supportsCookies, unpackSession } from './session';
 /**
  * Frontend API service layer
  *
  * All calls are gated by isApiAvailable().
  * When VITE_API_URL is not set, the app runs in demo/mock mode.
- * JWT is stored exclusively in localStorage under key 'idp_jwt'.
+ * Browser sessions use HttpOnly cookies when supported.
  */
 
 import { apiUrl } from './endpoints';
@@ -18,31 +19,25 @@ export const isApiAvailable = (): boolean =>
 // Silent session refresh
 // ─────────────────────────────────────────────────────────────────────────────
 
-const REFRESH_KEY = 'idp_refresh_token';
+
 
 let refreshInFlight: Promise<boolean> | null = null;
 
 async function doRefresh(): Promise<boolean> {
-  const refreshToken = localStorage.getItem(REFRESH_KEY);
-  if (!refreshToken) return false;
+  const refreshToken = refreshId();
+  const current = sessionId();
+  if (!current || !refreshToken) return false;
   try {
     const res = await fetch(apiUrl('/auth/refresh'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method: 'POST', credentials: isCookie(current) ? 'include' : 'omit',
+      headers: { 'Content-Type': 'application/json', ...sessionHeaders(current) },
       body: JSON.stringify({ refresh_token: refreshToken }),
     });
-    if (!res.ok) {
-      if (localStorage.getItem(REFRESH_KEY) === refreshToken) localStorage.removeItem(REFRESH_KEY);
-      return false;
-    }
-    const data = await res.json();
-    if (localStorage.getItem(REFRESH_KEY) !== refreshToken) return false;
-    if (data.access_token) {
-      localStorage.setItem('idp_jwt', data.access_token);
-      if (data.refresh_token) localStorage.setItem(REFRESH_KEY, data.refresh_token);
-      return true;
-    }
-    return false;
+    if (!res.ok) return false;
+    const data = unpackSession(await res.json());
+    if (sessionId() !== current || !data.access_token) return false;
+    saveSession(data.access_token, data.refresh_token);
+    return true;
   } catch {
     return false;
   }
@@ -59,7 +54,7 @@ function tryRefreshToken(): Promise<boolean> {
 
 /** Decode the JWT payload (best effort) to check remaining validity. */
 function jwtExpiryMs(): number | null {
-  const token = localStorage.getItem('idp_jwt');
+  const token = sessionId();
   if (!token) return null;
   try {
     const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
@@ -76,7 +71,7 @@ function jwtExpiryMs(): number | null {
  */
 export async function ensureValidSession(): Promise<void> {
   const exp = jwtExpiryMs();
-  const refreshToken = localStorage.getItem(REFRESH_KEY);
+  const refreshToken = refreshId();
   if (!exp || !refreshToken) return;
   if (exp - Date.now() < 30_000) {
     await tryRefreshToken();
@@ -105,7 +100,7 @@ async function apiFetch<T = unknown>(path: string, options: RequestInit = {}, fr
 }
 
 async function send<T>(path: string, options: RequestInit = {}, retried = false): Promise<T> {
-  const token = localStorage.getItem('idp_jwt');
+  const token = sessionId();
 
   // For FormData bodies, don't set Content-Type — browser sets the multipart boundary.
   const isFormData = options.body instanceof FormData;
@@ -115,23 +110,23 @@ async function send<T>(path: string, options: RequestInit = {}, retried = false)
     ...(options.headers as Record<string, string> | undefined),
   };
 
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
+  const issuing = ['/auth/login', '/auth/register', '/auth/verify-signup', '/auth/github', '/auth/github/exchange'].includes(path);
+  const cookies = issuing ? await supportsCookies() : isCookie(token);
+  if (issuing && cookies) headers['X-Aether-Browser'] = '1';
+  if (!issuing) Object.assign(headers, sessionHeaders(token));
 
   const response = await fetch(apiUrl(path), {
     ...options,
+    credentials: cookies ? "include" : "omit",
     headers,
   });
 
   // 401 → try a silent refresh once, then retry the original request.
-  if (response.status === 401 && !retried && token && token === localStorage.getItem('idp_jwt')
+  if (response.status === 401 && !retried && token && token === sessionId()
       && !['/auth/login', '/auth/register', '/auth/logout'].includes(path)) {
     const refreshed = await tryRefreshToken();
     if (refreshed) {
-      const newToken = localStorage.getItem('idp_jwt');
-      if (newToken) headers['Authorization'] = `Bearer ${newToken}`;
-      return send<T>(path, { ...options, headers }, true);
+      return send<T>(path, options, true);
     }
   }
 
@@ -152,7 +147,8 @@ async function send<T>(path: string, options: RequestInit = {}, retried = false)
     return undefined as unknown as T;
   }
 
-  return response.json() as Promise<T>;
+  const data = await response.json();
+  return (issuing ? unpackSession(data) : data) as T;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -160,6 +156,9 @@ async function send<T>(path: string, options: RequestInit = {}, retried = false)
 // ─────────────────────────────────────────────────────────────────────────────
 
 const auth = {
+  exchangeGithub: (code: string, verifier: string) =>
+    send<{ token: string; email: string; name: string; avatar: string; github: string }>(
+      '/auth/github/exchange', { method: 'POST', cache: 'no-store', body: JSON.stringify({ code, verifier }) }, true),
   login: (email: string, password: string) =>
     apiFetch<{ access_token: string; refresh_token: string; user?: { id: string; email: string; name: string; role: string } }>('/auth/login', {
       method: 'POST',
