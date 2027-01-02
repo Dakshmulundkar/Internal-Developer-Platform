@@ -8,7 +8,10 @@ version = "0.1.0"
 description = "Internal Developer Platform — FastAPI Backend"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi==0.111.0",
+    "fastapi==0.170.9",
+    "starlette==1.11.2",
+    "python-multipart==0.0.32",
+    "email-validator>=2.2,<3",
     "uvicorn[standard]==0.30.1",
     "supabase==2.5.0",
     "postgrest==0.16.11",
