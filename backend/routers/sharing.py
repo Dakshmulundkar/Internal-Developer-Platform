@@ -11,6 +11,7 @@ import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
+from rate_limit import rate_limit
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
@@ -127,7 +128,8 @@ def create_share_link(body: ShareLinkCreate, current_user=Depends(get_current_us
     if not res.data:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Failed to create share link")
 
-    row = res.data[0]
+    row = dict(res.data[0])
+    row.pop("password_hash", None)
     url = f"/#/share/{body.entity_type}/{body.entity_id}?token={token}"
     return {**row, "url": url}
 
@@ -137,12 +139,12 @@ class ShareAccess(BaseModel):
     password: str = ""
 
 
-@router.post("/{entity_type}/{entity_id}")
+@router.post("/{entity_type}/{entity_id}", dependencies=[Depends(rate_limit(30))])
 def open_shared_entity(entity_type: str, entity_id: str, body: ShareAccess):
     return public_view(entity_type, entity_id, body.token, body.password)
 
 
-@router.get("/{entity_type}/{entity_id}")
+@router.get("/{entity_type}/{entity_id}", dependencies=[Depends(rate_limit(30))])
 def public_view(entity_type: str, entity_id: str, token: str = "", password: str = ""):
     """Public (token-based) read-only view of an entity. No auth required.
 
@@ -186,7 +188,11 @@ def public_view(entity_type: str, entity_id: str, token: str = "", password: str
     except Exception:
         pass
 
-    redacted = {k: v for k, v in entity.items() if k not in ("webhook_secret", "api_token_hint", "api_key")}
+    # Expose only display fields. New database columns must stay private by default.
+    fields = {"id", "name", "title", "status", "created_at", "updated_at", "description",
+              "assignee", "commit_sha", "deployed_at", "deployed_by", "environment",
+              "impact", "pipeline_id", "severity", "source", "version", "provider", "branch"}
+    redacted = {k: v for k, v in entity.items() if k in fields}
     return {"entity_type": entity_type, "entity": redacted}
 
 
@@ -195,7 +201,7 @@ def my_share_links(current_user=Depends(get_current_user)):
     """List all share links created by the current user."""
     user_id = str(current_user.id)
     res = supabase.table("share_links").select("*").eq("created_by", user_id).order("created_at", desc=True).execute()
-    return res.data or []
+    return [{k: v for k, v in row.items() if k != "password_hash"} for row in res.data or []]
 
 
 @router.delete("/{link_id}")

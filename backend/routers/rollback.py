@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from services import render_releases
 from services.rollback_service import provider_state
 
+from rate_limit import rate_limit
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 
@@ -50,7 +51,7 @@ async def render_targets(project_id: str, current_user=Depends(get_current_user)
         raise HTTPException(400, str(exc)) from exc
 
 
-@router.post("", status_code=status.HTTP_202_ACCEPTED)
+@router.post("", dependencies=[Depends(rate_limit(6))], status_code=status.HTTP_202_ACCEPTED)
 async def start_rollback(
     body: RollbackRequest,
     background_tasks: BackgroundTasks,

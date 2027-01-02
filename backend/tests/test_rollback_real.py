@@ -113,10 +113,11 @@ def test_idempotency_second_rollback_rejected(monkeypatch):
         run(rs.execute_rollback(_project()["id"], _deployment()["id"], "u1"))
 
 
-def test_provider_api_error_creates_no_row(monkeypatch):
+def test_provider_api_error_records_failure(monkeypatch):
     import services.rollback_service as rs
 
     inserted: list = []
+    updates = []
 
     def table(name):
         if name == "projects":
@@ -132,6 +133,10 @@ def test_provider_api_error_creates_no_row(monkeypatch):
                 return orig_insert(row)
 
             t.insert = spy
+            def update(values):
+                updates.append(values)
+                return t
+            t.update = update
             return t
         return FakeTable([])
 
@@ -139,6 +144,7 @@ def test_provider_api_error_creates_no_row(monkeypatch):
     monkeypatch.setattr(rs, "_resolve_provider_token", lambda provider, uid, project_id: "tok")
 
     class FakeResp:
+        is_success = False
         status_code = 403
         text = "forbidden"
 
@@ -155,6 +161,7 @@ def test_provider_api_error_creates_no_row(monkeypatch):
     import httpx
 
     monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: FakeClient())
-    with pytest.raises(RollbackError, match="Vercel API error"):
+    with pytest.raises(RollbackError, match="vercel rejected the rollback"):
         run(rs.execute_rollback(_project()["id"], _deployment()["id"], "u1"))
-    assert inserted == []
+    assert len(inserted) == 1
+    assert updates[-1]["status"] == "failed"

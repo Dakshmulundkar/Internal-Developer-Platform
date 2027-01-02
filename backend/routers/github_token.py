@@ -82,10 +82,14 @@ async def save_github_token(
     login = gh_user.get("login") or ""
     scopes = resp.headers.get("X-OAuth-Scopes") or ""
 
+    try:
+        protected = encrypt_key(token)
+    except ValueError as exc:
+        raise HTTPException(503, "Credential encryption is unavailable.") from exc
     supabase.table("user_github_tokens").upsert(
         {
             "user_id": current_user.id,
-            "encrypted_token": encrypt_key(token),
+            "encrypted_token": protected,
             "token_last4": token[-4:],
             "scopes": scopes,
             "github_login": login,

@@ -7,6 +7,7 @@ from fastapi.concurrency import run_in_threadpool
 from services.plugins import fields
 from typing import Any, Dict, List, Optional
 
+from rate_limit import rate_limit
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
@@ -202,7 +203,7 @@ async def _save(row, body, user_id):
     return update
 
 
-@router.patch("/{installation_id}")
+@router.patch("/{installation_id}", dependencies=[Depends(rate_limit(20))])
 async def update_plugin(installation_id: str, body: PluginConfigUpdate, current_user=Depends(get_current_user)):
     user_id = _get_user_id(current_user)
     row = await run_in_threadpool(_owned, user_id, installation_id)
@@ -217,7 +218,7 @@ async def update_plugin(installation_id: str, body: PluginConfigUpdate, current_
     return _format_plugin_record(res.data[0])
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(rate_limit(10))])
 async def create_plugin(body: PluginConfigUpdate, current_user=Depends(get_current_user)):
     uid = _get_user_id(current_user)
     pid = normalize_plugin_id(body.plugin_id)
@@ -237,7 +238,7 @@ async def create_plugin(body: PluginConfigUpdate, current_user=Depends(get_curre
     return _format_plugin_record(res.data[0])
 
 
-@router.post("/test")
+@router.post("/test", dependencies=[Depends(rate_limit(12))])
 async def test_plugin_connection(body: PluginTestRequest, current_user=Depends(get_current_user)):
     uid = _get_user_id(current_user)
     row = await run_in_threadpool(_owned, uid, body.id) if body.id else {}
@@ -250,7 +251,7 @@ class NotifyRequest(BaseModel):
     message: str = "If you received this, outbound delivery works."
 
 
-@router.post("/{installation_id}/notify", summary="Send a notification via a collaboration plugin")
+@router.post("/{installation_id}/notify", dependencies=[Depends(rate_limit(10))], summary="Send a notification via a collaboration plugin")
 async def notify_via_plugin(
     installation_id: str,
     body: NotifyRequest,

@@ -5,6 +5,8 @@ import logging
 from typing import Optional
 
 import httpx
+from fastapi.concurrency import run_in_threadpool
+from ai_budget import reserve
 
 from config import settings
 from database import execute_async, supabase
@@ -171,7 +173,7 @@ async def analyze_incident(context: dict, history: list | None = None) -> dict:
     context so follow-ups resolve against the conversation, not from zero.
     """
     user_q = context.get("user_question") or ""
-    user_msg = json.dumps(context)
+    user_msg = json.dumps({k: v for k, v in context.items() if k != "user_question"}, ensure_ascii=False)
     # Put the question front-and-centre so the LLM focuses on it
     if user_q:
         user_msg = f"User question: {user_q}\n\nContext: {user_msg}"
@@ -209,12 +211,14 @@ async def analyze_incident(context: dict, history: list | None = None) -> dict:
                 "groq/compound-mini",
             ]
             for model_name in groq_models:
+                await run_in_threadpool(reserve, messages)
                 try:
                     resp = await client.post(
                         "https://api.groq.com/openai/v1/chat/completions",
                         headers={"Authorization": f"Bearer {settings.GROQ_API_KEY}"},
                         json={
                             "model": model_name,
+                            "max_completion_tokens": 1600,
                             "messages": messages,
                             "response_format": {"type": "json_object"},
                         },
@@ -224,18 +228,23 @@ async def analyze_incident(context: dict, history: list | None = None) -> dict:
                         logger.info("Successfully analyzed incident using Groq model: %s", model_name)
                         break
                     else:
-                        logger.warning("Groq model %s returned status %s (%s)", model_name, resp.status_code, resp.text[:100])
+                        logger.warning("Groq model %s returned status %s", model_name, resp.status_code)
+                        if resp.status_code in (401, 403, 429):
+                            break
                 except Exception as exc:
-                    logger.warning("Groq request failed for model %s: %s", model_name, exc)
+                    logger.warning("Groq request failed for model %s: %s", model_name, type(exc).__name__)
+                    break
 
         # 2. Try OpenAI fallback if Groq didn't succeed
         if not raw and settings.OPENAI_API_KEY:
+            await run_in_threadpool(reserve, messages)
             try:
                 resp = await client.post(
                     "https://api.openai.com/v1/chat/completions",
                     headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
                     json={
                         "model": "gpt-4o-mini",
+                        "max_completion_tokens": 1600,
                         "messages": messages,
                         "response_format": {"type": "json_object"},
                     },

@@ -1,40 +1,44 @@
-"""Lightweight in-process rate limiting for high-risk endpoints.
-
-Fixed-window limiter keyed by client IP + request path. No external
-dependencies. This is a single-process budget meant to blunt credential
-stuffing / brute-force attempts on the auth endpoints; it is not a substitute
-for a shared edge-level limiter when running multiple workers.
-"""
-
+"""Sliding request limits shared by worker processes on the same host."""
+import hashlib
 import logging
-import threading
+from pathlib import Path
+import sqlite3
+import tempfile
 import time
-from collections import defaultdict, deque
+from contextlib import closing
 
-from fastapi import HTTPException, Request, status
+from fastapi import HTTPException, Request
 
 logger = logging.getLogger(__name__)
-
-_HITS: dict[tuple[str, str], deque[float]] = defaultdict(deque)
-_LOCK = threading.Lock()
+_DB = Path(tempfile.gettempdir()) / "aether-request-limits.sqlite3"
 
 
-def rate_limit(max_requests: int, window_seconds: int = 60):
-    """Return a FastAPI dependency enforcing a fixed-window rate per client+route."""
+def check_limit(scope: str, client: str, maximum: int, seconds: int = 60):
+    key = hashlib.sha256(f"{scope}:{client}".encode()).hexdigest()
+    try:
+        with closing(sqlite3.connect(_DB, timeout=1)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS hits (k TEXT, expires REAL)")
+            db.execute("CREATE INDEX IF NOT EXISTS expiry ON hits(expires)")
+            db.execute("CREATE INDEX IF NOT EXISTS subject ON hits(k,expires)")
+            db.execute("BEGIN IMMEDIATE")
+            now = time.time()
+            db.execute("DELETE FROM hits WHERE expires <= ?", (now,))
+            count, first = db.execute(
+                "SELECT count(*), min(expires) FROM hits WHERE k=?", (key,)
+            ).fetchone()
+            if count >= maximum:
+                raise HTTPException(429, "Too many requests. Please try again later.",
+                                    headers={"Retry-After": str(max(1, int(first-now)+1))})
+            db.execute("INSERT INTO hits VALUES (?,?)", (key, now+seconds))
+    except sqlite3.Error as exc:
+        logger.warning("Request limiter unavailable (%s)", type(exc).__name__)
+        raise HTTPException(503, "Request limits unavailable. Please retry shortly.") from exc
 
-    def _dependency(request: Request) -> None:
-        key = (request.client.host if request.client else "unknown", request.url.path)
-        now = time.monotonic()
-        with _LOCK:
-            window_start = now - window_seconds
-            dq = _HITS[key]
-            while dq and dq[0] <= window_start:
-                dq.popleft()
-            if len(dq) >= max_requests:
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail="Too many requests. Please try again later.",
-                )
-            dq.append(now)
 
+def rate_limit(max_requests: int, window_seconds: int = 60, *, group: str = ""):
+    def _dependency(request: Request):
+        route = request.scope.get("route")
+        check_limit(group or getattr(route, "path", request.url.path),
+                    request.client.host if request.client else "unknown",
+                    max_requests, window_seconds)
     return _dependency

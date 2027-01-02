@@ -66,11 +66,21 @@ def run(coro):
 
 # ── crypto ──────────────────────────────────────────────────────────
 
-def test_encrypt_decrypt_roundtrip():
+def test_encrypt_decrypt_roundtrip(monkeypatch):
+    from cryptography.fernet import Fernet
+    monkeypatch.setattr(crypto.settings, "FERNET_KEY", Fernet.generate_key().decode())
     token = "glpat-SECRET-123"
     stored = crypto.encrypt_key(token)
     assert stored != token  # actually encrypted when FERNET_KEY is set
     assert crypto.decrypt_key(stored) == token
+
+
+def test_new_credentials_require_encryption(monkeypatch):
+    import pytest
+    monkeypatch.setattr(crypto.settings, "FERNET_KEY", "")
+    monkeypatch.setattr(crypto.settings, "FERNET_PREVIOUS_KEY", "")
+    with pytest.raises(ValueError):
+        crypto.encrypt_key("private")
 
 
 def test_decrypt_legacy_plaintext_passthrough():

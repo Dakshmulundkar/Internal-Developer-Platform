@@ -7,6 +7,7 @@ Stores files in the 'attachments' bucket and records metadata in the
 import logging
 from datetime import datetime, timezone
 
+from rate_limit import rate_limit
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
 
 from config import settings
@@ -111,7 +112,7 @@ def _assert_attachment_access(attachment: dict, user_id: str) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("", dependencies=[Depends(rate_limit(10))], status_code=status.HTTP_201_CREATED)
 async def upload_file(
     file: UploadFile = File(...),
     comment_id: str = None,
@@ -124,7 +125,7 @@ async def upload_file(
     if not file.filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No filename provided")
 
-    data = await file.read()
+    data = await file.read(MAX_FILE_SIZE + 1)
     if not data:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty file")
     if len(data) > MAX_FILE_SIZE:

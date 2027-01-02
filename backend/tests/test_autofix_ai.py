@@ -6,8 +6,17 @@ Run from backend/: venv\\Scripts\\python.exe -m pytest tests\\ -q
 import asyncio
 import json
 
+import pytest
+
 from services.autofix import ai_fix
 from services.autofix.ai_fix import cause_hint, classify_file, fix_file
+
+
+@pytest.fixture(autouse=True)
+def api_key_mode(monkeypatch):
+    """API-key tests must never pick up a developer's local ChatGPT session."""
+    monkeypatch.setattr(ai_fix, "reserve", lambda messages: None)
+    monkeypatch.setattr(ai_fix.chatgpt_local, "is_connected", lambda: False)
 
 
 def run(coro):

@@ -3,11 +3,13 @@
 import logging
 
 from fastapi.concurrency import run_in_threadpool
+from rate_limit import rate_limit
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from dependencies import require_project_write, get_current_user, get_user_project_ids
 from models.ai import AnalysisResponse, AnalyzeRequest
 from services import ai_service
+from ai_budget import ai_actor
 from database import execute_async, supabase
 from workspace_reads import read_workspace
 
@@ -26,7 +28,7 @@ async def _assert_incident_access(incident_id: str, user_id: str, *, write=False
         await run_in_threadpool(require_project_write, user_id, res.data["project_id"])
 
 
-@router.post("/analyze", response_model=AnalysisResponse)
+@router.post("/analyze", dependencies=[Depends(rate_limit(15))], response_model=AnalysisResponse)
 async def analyze(body: AnalyzeRequest, current_user=Depends(get_current_user)):
     """Return AI analysis for an incident — uses cache when available.
     
@@ -50,7 +52,8 @@ async def analyze(body: AnalyzeRequest, current_user=Depends(get_current_user)):
 
     context = body.model_dump()
     history = await ai_service.get_history(body.incident_id or "") if has_user_question else []
-    result = await ai_service.analyze_incident(context, history=history)
+    with ai_actor(current_user.id):
+        result = await ai_service.analyze_incident(context, history=history)
 
     # Only cache generic (no user_question) analyses to avoid poisoning the
     # cache with question-specific answers

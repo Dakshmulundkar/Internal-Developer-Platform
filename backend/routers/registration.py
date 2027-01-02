@@ -3,6 +3,7 @@ import asyncio
 from typing import Literal
 
 import httpx
+from rate_limit import rate_limit
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
@@ -129,12 +130,12 @@ async def verify(body, uid, api):
     return details, releases, preview
 
 
-@router.post("/verify")
+@router.post("/verify", dependencies=[Depends(rate_limit(12))])
 async def review(body: Registration, current_user=Depends(get_current_user), api: Discovery = Depends(discovery)):
     return (await verify(body, str(current_user.id), api))[2]
 
 
-@router.post("/register", status_code=201)
+@router.post("/register", dependencies=[Depends(rate_limit(8))], status_code=201)
 async def register(body: Registration, current_user=Depends(get_current_user), api: Discovery = Depends(discovery)):
     uid = str(current_user.id)
     details, releases, _ = await verify(body, uid, api)

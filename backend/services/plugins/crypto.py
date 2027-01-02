@@ -13,9 +13,6 @@ from config import settings
 
 logger = logging.getLogger(__name__)
 
-_warned_no_key = False
-
-
 def _fernets() -> list:
     """Active key first, previous key second (rotation support)."""
     from cryptography.fernet import Fernet
@@ -38,14 +35,10 @@ def _fernet():
 
 
 def encrypt_key(plaintext: str) -> str:
-    """Encrypt an API key. Falls back to plaintext (with a loud warning) when no key configured."""
-    global _warned_no_key
+    """Never persist new credentials without encryption."""
     f = _fernet()
     if f is None:
-        if not _warned_no_key:
-            logger.warning("FERNET_KEY not set — storing plugin API keys UNENCRYPTED. Set it in production.")
-            _warned_no_key = True
-        return plaintext
+        raise ValueError("Credential encryption is unavailable.")
     return f.encrypt(plaintext.encode()).decode()
 
 
@@ -66,4 +59,5 @@ def decrypt_key(stored: str | None) -> str:
             continue
         except Exception:
             return ""
-    return stored  # legacy plaintext row
+    # Never send undecipherable ciphertext to a provider.
+    return "" if stored.startswith("gAAAA") else stored

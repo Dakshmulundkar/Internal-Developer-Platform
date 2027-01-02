@@ -37,7 +37,7 @@ class Query:
     def select(self, *args, **kwargs):
         return self
 
-    eq = in_ = order = limit = range = select
+    eq = is_ = in_ = order = limit = range = select
 
     def text_search(self, *args):
         self.search = True

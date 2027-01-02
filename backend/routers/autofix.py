@@ -9,11 +9,13 @@ import logging
 import secrets
 from datetime import date, datetime, timezone
 
+from rate_limit import rate_limit
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from database import supabase
-from dependencies import get_current_user, get_user_project_ids
+from ai_budget import ai_actor
+from dependencies import get_current_user, get_user_project_ids, require_project_write
 from routers.github_token import get_stored_token
 from routers.projects import _normalize_repo
 from services import audit_service
@@ -108,6 +110,8 @@ def _resolve_repo(project_id: str, user_id: str) -> str:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Project not found"
         )
+    if project.get("owner_id") != user_id:
+        require_project_write(user_id, project_id)
     owner, repo = _normalize_repo(
         project.get("repo_owner") or "", project.get("repo_name") or ""
     )
@@ -150,7 +154,7 @@ def _user_name(current_user) -> str:
     return getattr(current_user, "email", "") or ""
 
 
-@router.post("/scan")
+@router.post("/scan", dependencies=[Depends(rate_limit(5))])
 async def scan_repo(body: ProjectIn, current_user=Depends(get_current_user)):
     user_id = str(current_user.id)
     _check_scan_limit(user_id)
@@ -286,7 +290,7 @@ async def list_runs(project_id: str = "", current_user=Depends(get_current_user)
     return {"runs": getattr(res, "data", None) or []}
 
 
-@router.post("/apply")
+@router.post("/apply", dependencies=[Depends(rate_limit(3))])
 async def apply_fixes(body: ApplyIn, current_user=Depends(get_current_user)):
     user_id = str(current_user.id)
     token, _login = get_stored_token(user_id)
@@ -339,9 +343,10 @@ async def apply_fixes(body: ApplyIn, current_user=Depends(get_current_user)):
                     except (OSError, UnicodeDecodeError):
                         ai_notes.append(f"{f['file']}: unreadable — skipped")
                         continue
-                    fixed, fail = ai_fix.fix_file(
-                        tool, f["file"], code, f.get("messages", [])
-                    )
+                    with ai_actor(user_id):
+                        fixed, fail = ai_fix.fix_file(
+                            tool, f["file"], code, f.get("messages", [])
+                        )
                     if fixed is None:
                         ai_notes.append(f"{f['file']}: AI skipped ({fail})")
                         continue

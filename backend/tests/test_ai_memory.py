@@ -114,6 +114,7 @@ def test_history_threaded_into_llm_messages(monkeypatch):
             return FakeResp()
 
     monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: FakeClient())
+    monkeypatch.setattr(ai, "reserve", lambda messages: None)
     monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key", raising=False)
     history = [{"role": "user", "content": "Why did it fail?"},
                {"role": "assistant", "content": "Missing env var."}]

@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     NETLIFY_API_TOKEN: str = ""
 
     # ── LLM (server-level — Groq is primary, OpenAI is optional fallback) ─────
+    # Attempts are shared by all paid models, including automatic fallbacks.
+    AI_DAILY_LIMIT: int = 100
+    AI_USER_DAILY_LIMIT: int = 20
+    AI_USER_MINUTE_LIMIT: int = 5
     GROQ_API_KEY: str = ""
     OPENAI_API_KEY: str = ""
 

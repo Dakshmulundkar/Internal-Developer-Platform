@@ -15,6 +15,7 @@ from routers import auth
 def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(dependencies, "_logout_marker", tmp_path / "logout")
     monkeypatch.setattr(dependencies, "_identity_cache", {})
+    monkeypatch.setattr("rate_limit._DB", tmp_path / "limits.db")
     fake = Mock()
     monkeypatch.setattr(auth, "get_auth_client", lambda: fake)
     return fake.auth

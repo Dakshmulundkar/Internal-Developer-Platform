@@ -5,6 +5,7 @@ import logging
 from datetime import datetime, timezone
 
 from fastapi.concurrency import run_in_threadpool
+from rate_limit import rate_limit
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from database import execute_async, select_projected, supabase
@@ -422,7 +423,7 @@ async def update_incident(
         logger.debug("incident update broadcast skipped (non-fatal): %s", exc)
 
 
-@router.post("/{incident_id}/remediation", summary="AI-generated remediation for one incident")
+@router.post("/{incident_id}/remediation", dependencies=[Depends(rate_limit(10))], summary="AI-generated remediation for one incident")
 async def remediate_incident(incident_id: str, current_user=Depends(get_current_user)):
     """Generate remediation steps from the incident's live fields (cached per incident).
 
@@ -475,9 +476,13 @@ async def remediate_incident(incident_id: str, current_user=Depends(get_current_
         "user_question": "Give step-by-step remediation for this specific incident.",
     }
     try:
-        result = await ai_service.analyze_incident(context)
+        from ai_budget import ai_actor
+        with ai_actor(current_user.id):
+            result = await ai_service.analyze_incident(context)
         await ai_service.cache(incident_id, result)
         return {"steps": result.get("steps", []), "cached": False, "generic": False}
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.warning("remediation generation failed: %s", exc)
         return {"steps": [

@@ -28,16 +28,16 @@ from database import get_auth_client, supabase
 from dependencies import forget_session, get_current_user
 from models.user import GithubLoginRequest, LoginRequest, RefreshRequest, RegisterRequest, UserResponse
 from models.user import EmailRequest, EmailCode, PasswordReset
-from rate_limit import rate_limit
+from rate_limit import rate_limit, check_limit
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 _LOGIN_LIMIT = rate_limit(max_requests=20, window_seconds=60)
-_SEND_LIMIT = rate_limit(max_requests=5, window_seconds=60)
-_VERIFY_LIMIT = rate_limit(max_requests=8, window_seconds=60)
-_REGISTER_LIMIT = rate_limit(max_requests=10, window_seconds=60)
+_SEND_LIMIT = rate_limit(5, group="email-send")
+_VERIFY_LIMIT = rate_limit(8, group="email-verify")
+_REGISTER_LIMIT = rate_limit(5, group="email-send")
 _REFRESH_LIMIT = rate_limit(max_requests=120, window_seconds=60)
 _GITHUB_LIMIT = rate_limit(max_requests=15, window_seconds=60)
 # /github/oauth + /github/callback are unauthenticated and do heavy work
@@ -120,6 +120,10 @@ def _build_user_response(user) -> UserResponse:
     )
 
 
+def _email_limit(body):
+    check_limit("recipient", str(body.email).strip().casefold(), 6, 3600)
+
+
 def _mail_error(exc: Exception):
     if isinstance(exc, AuthApiError) and exc.status == 429:
         raise HTTPException(429, "Too many requests. Wait before requesting a new code.") from exc
@@ -128,6 +132,7 @@ def _mail_error(exc: Exception):
 
 @router.post("/resend-signup")
 def resend_signup(body: EmailRequest, _: None = Depends(_SEND_LIMIT)):
+    _email_limit(body)
     try:
         get_auth_client().auth.resend({"type": "signup", "email": body.email})
     except Exception as exc:
@@ -137,6 +142,7 @@ def resend_signup(body: EmailRequest, _: None = Depends(_SEND_LIMIT)):
 
 @router.post("/forgot-password")
 def forgot_password(body: EmailRequest, _: None = Depends(_SEND_LIMIT)):
+    _email_limit(body)
     try:
         get_auth_client().auth.reset_password_for_email(body.email)
     except AuthApiError as exc:
@@ -148,6 +154,7 @@ def forgot_password(body: EmailRequest, _: None = Depends(_SEND_LIMIT)):
 
 
 def _verify_code(client, body: EmailCode, purpose: str):
+    check_limit("otp", str(body.email).casefold(), 8, 600)
     try:
         result = client.verify_otp({"type": purpose, "email": body.email, "token": body.code})
     except AuthApiError as exc:
@@ -198,6 +205,7 @@ def register(body: RegisterRequest, _: None = Depends(_REGISTER_LIMIT)) -> dict:
     Supabase may require e-mail confirmation depending on project settings;
     the access_token will be None until the address is verified in that case.
     """
+    _email_limit(body)
     try:
         response = get_auth_client().auth.sign_up(
             {

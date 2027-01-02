@@ -16,6 +16,8 @@ import logging
 from pathlib import Path
 
 import httpx
+from fastapi import HTTPException
+from ai_budget import reserve
 
 from config import settings
 from services import chatgpt_local
@@ -152,6 +154,7 @@ def fix_file(tool: str, rel_file: str, code: str, messages: list) -> tuple:
     else:
         payload = {
             "model": AI_MODEL,
+            "max_completion_tokens": 8192,
             "temperature": 0,
             "response_format": {"type": "json_object"},
             "messages": [
@@ -159,6 +162,10 @@ def fix_file(tool: str, rel_file: str, code: str, messages: list) -> tuple:
                 {"role": "user", "content": user_content},
             ],
         }
+        try:
+            reserve(payload["messages"])
+        except HTTPException as exc:
+            return None, exc.detail
         try:
             with httpx.Client(timeout=AI_TIMEOUT) as client:
                 resp = client.post(

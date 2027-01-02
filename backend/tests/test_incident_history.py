@@ -7,6 +7,12 @@ that records every operation for assertions.
 import asyncio
 from types import SimpleNamespace
 
+import httpx
+import pytest
+from fastapi import HTTPException
+from httpx import QueryParams
+from postgrest import SyncPostgrestClient
+
 from models.incident import FeedbackUpdate, IncidentUpdate
 
 
@@ -18,6 +24,7 @@ class R:
 class FakeTable:
     def __init__(self, db, name):
         self.db, self.name = db, name
+        self.params = QueryParams()
         self._op = None
         self._payload = None
         self._filters = {}
@@ -162,6 +169,47 @@ def _wire(monkeypatch, db):
 
 
 # ── GET detail: feedback history comes back newest-first ─────────────────
+
+@pytest.mark.parametrize("mode", ["joined", "legacy", "missing", "outside"])
+def test_incident_detail_scoped_postgrest_requests(monkeypatch, mode):
+    import routers.incidents as ri
+
+    paths = []
+    history = {"comments": [], "timeline": [{"id": "event"}], "feedback": [{"id": "new"}]}
+
+    def respond(request):
+        path = request.url.path
+        paths.append(path)
+        params = request.url.params
+        if path == "/incidents":
+            assert params["id"] == "eq.i1" and params["project_id"] == "in.(p1)"
+            if len(paths) == 1:
+                assert params["feedback.order"] == "created_at.desc"
+                assert "feedback:incident_feedback(*)" in params["select"]
+                if mode == "legacy":
+                    return httpx.Response(400, json={"code": "PGRST200", "message": "no relationship"})
+                if mode == "outside":
+                    return httpx.Response(200, json=[_incident(project_id="other", **history)])
+                return httpx.Response(200, json=[] if mode == "missing" else [_incident(**history)])
+            assert params["select"] == "*"
+            return httpx.Response(200, json=[_incident()])
+        assert params["incident_id"] == "eq.i1"
+        return httpx.Response(200, json=history[path.removeprefix("/incident_")])
+
+    with SyncPostgrestClient("https://fixture.invalid") as rest:
+        rest.session.close()
+        from database import _DataSession
+        rest.session = _DataSession(base_url="https://fixture.invalid", transport=httpx.MockTransport(respond))
+        monkeypatch.setattr(ri, "supabase", rest)
+        monkeypatch.setattr(ri, "_user_project_ids", lambda uid: ["p1"])
+        if mode in ("missing", "outside"):
+            with pytest.raises(HTTPException) as error:
+                run(ri.get_incident("i1", current_user=_user()))
+            assert error.value.status_code == 404
+        else:
+            assert run(ri.get_incident("i1", current_user=_user())) == _incident(**history)
+        assert len(paths) == (5 if mode == "legacy" else 1)
+
 
 def test_get_incident_returns_feedback_newest_first(monkeypatch):
     db = FakeDB(

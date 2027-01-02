@@ -119,6 +119,8 @@ def make_token(monkeypatch, resp=None, exc=None):
 
 
 def test_save_validates_and_stores_without_returning_secret(monkeypatch):
+    from cryptography.fernet import Fernet
+    monkeypatch.setattr("config.settings.FERNET_KEY", Fernet.generate_key().decode())
     fake = make_token(
         monkeypatch,
         resp=FakeGitHubResp(200, {"login": "octocat"}, scopes="repo"),
@@ -129,6 +131,7 @@ def test_save_validates_and_stores_without_returning_secret(monkeypatch):
     assert len(rows) == 1
     # full token must not be stored or returned in plaintext anywhere
     assert "ghp_secretvalue" not in str(out)
+    assert "ghp_secretvalue" not in str(rows)
     assert rows[0]["token_last4"] == "alue"
     # decrypt round-trips back to the original (via real crypto helpers)
     token, login = get_stored_token("user-1")
